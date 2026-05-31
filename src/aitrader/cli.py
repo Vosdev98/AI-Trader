@@ -56,6 +56,76 @@ def _cmd_record_fixtures(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_paper_run(args: argparse.Namespace) -> int:
+    import asyncio as _asyncio
+
+    from .db.store import Store
+    from .expectancy.service import refresh_all
+    from .gmgn.client import GmgnClient
+    from .paper.costs import CostModel
+    from .paper.runner import PaperRunner
+    from .strategy.config import load_strategies
+
+    cfg = get_config()
+    sec = get_secrets()
+    store = Store.open(cfg.db_path())
+    strategies = load_strategies()
+    if args.config:
+        strategies = [s for s in strategies if s.name == args.config]
+        if not strategies:
+            print(f"No strategy named {args.config!r}", file=sys.stderr)
+            return 2
+
+    mode = "live" if (sec.gmgn_api_key and args.use_api) else "replay"
+
+    async def sol_price() -> float:
+        async with GmgnClient(cfg, api_key=sec.gmgn_api_key, mode=mode,
+                              call_logger=store.log_api_call) as client:
+            return await client.sol_price_usd()
+
+    sol_usd = _asyncio.run(sol_price())
+    cost = CostModel.from_config(cfg.costs, sol_usd)
+    runner = PaperRunner(store, cfg)
+
+    for strat in strategies:
+        report = runner.run_strategy(strat, cost)
+        print(f"[{strat.name}] eligible={report.eligible} entries={report.entries} "
+              f"trades={len(report.trades)}")
+    results = refresh_all(store, cfg.gate)
+    for name, res in results.items():
+        print(f"  {name}: {res.status} — {res.reason}")
+    return 0
+
+
+def _cmd_leaderboard(_: argparse.Namespace) -> int:
+    from .db.store import Store
+
+    cfg = get_config()
+    store = Store.open(cfg.db_path())
+    rows = store.leaderboard()
+    if not rows:
+        print("No expectancy data yet. Run: aitrader paper-run")
+        return 0
+    print(f"{'config':24} {'status':12} {'N':>4} {'win%':>5} {'exp$':>9} {'PF':>6} {'maxDD$':>8}")
+    for r in rows:
+        pf = "inf" if r["profit_factor"] is None else f"{r['profit_factor']:.2f}"
+        print(f"{r['config_name']:24} {r['status']:12} {r['trade_count']:>4} "
+              f"{(r['win_rate'] or 0)*100:>5.0f} {r['expectancy_usd']:>9.4f} {pf:>6} "
+              f"{r['max_drawdown_usd'] or 0:>8.2f}")
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from .web.app import create_app
+
+    cfg = get_config()
+    app = create_app(cfg)
+    uvicorn.run(app, host=args.host or cfg.web.host, port=args.port or cfg.web.port)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="aitrader", description="GMGN expectancy research bot")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -66,6 +136,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec = sub.add_parser("record-fixtures", help="Capture live GMGN responses as fixtures")
     p_rec.add_argument("--address", required=True, help="Token mint to record")
     p_rec.set_defaults(func=_cmd_record_fixtures)
+
+    p_run = sub.add_parser("paper-run", help="Run strategies over stored data (paper)")
+    p_run.add_argument("--config", help="Only run this strategy name (default: all)")
+    p_run.add_argument("--use-api", action="store_true",
+                       help="Fetch SOL price live (needs GMGN_API_KEY); default replays fixtures")
+    p_run.set_defaults(func=_cmd_paper_run)
+
+    p_lb = sub.add_parser("leaderboard", help="Print the expectancy leaderboard")
+    p_lb.set_defaults(func=_cmd_leaderboard)
+
+    p_serve = sub.add_parser("serve", help="Run the dashboard web server")
+    p_serve.add_argument("--host", default=None)
+    p_serve.add_argument("--port", type=int, default=None)
+    p_serve.set_defaults(func=_cmd_serve)
 
     return parser
 

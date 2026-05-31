@@ -33,12 +33,12 @@ class Store:
     def open(cls, db_path: Path | str) -> "Store":
         path = Path(db_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(path))
+        conn = sqlite3.connect(str(path), check_same_thread=False)
         return cls(conn)
 
     @classmethod
     def memory(cls) -> "Store":
-        return cls(sqlite3.connect(":memory:"))
+        return cls(sqlite3.connect(":memory:", check_same_thread=False))
 
     def _apply_schema(self) -> None:
         self.conn.executescript(SCHEMA_PATH.read_text())
@@ -143,6 +143,68 @@ class Store:
     def klines_after(self, address: str, after_time: int) -> list[sqlite3.Row]:
         return self.conn.execute(
             "SELECT * FROM klines WHERE address = ? AND time >= ? ORDER BY time", (address, after_time)
+        ).fetchall()
+
+    # --- trades ---------------------------------------------------------------
+
+    def insert_trade(self, t: Any, mode: str = "paper") -> int:
+        """Persist a closed paper/live trade from a TradeResult-like object."""
+        cur = self.conn.execute(
+            """INSERT INTO trades
+               (config_name, address, mode, status, signal_ts, entry_ts, entry_price,
+                fill_price, size_usd, exit_ts, exit_price, exit_reason,
+                gross_pnl_usd, fees_usd, net_pnl_usd, hold_seconds)
+               VALUES (?, ?, ?, 'closed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (t.config_name, t.address, mode, t.signal_ts, t.fill_ts, t.entry_mid,
+             t.entry_fill_price, t.size_usd, t.exit_ts,
+             t.exits[-1].price if getattr(t, "exits", None) else None,
+             t.exit_reason, t.gross_pnl_usd, t.fees_usd, t.net_pnl_usd, t.hold_seconds),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def closed_trades(self, config_name: str) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM trades WHERE config_name = ? AND status = 'closed' ORDER BY exit_ts",
+            (config_name,),
+        ).fetchall()
+
+    def all_config_names(self) -> list[str]:
+        rows = self.conn.execute("SELECT DISTINCT config_name FROM trades").fetchall()
+        return [r["config_name"] for r in rows]
+
+    # --- expectancy -----------------------------------------------------------
+
+    def upsert_expectancy(self, config_name: str, metrics: Any, status: str,
+                          now: float | None = None) -> None:
+        ts = time.time() if now is None else now
+        pf = metrics.profit_factor
+        pf = None if pf == float("inf") else pf
+        self.conn.execute(
+            """INSERT INTO expectancy
+               (config_name, trade_count, win_rate, avg_win_usd, avg_loss_usd,
+                expectancy_usd, profit_factor, max_drawdown_usd, median_hold_seconds,
+                status, updated_ts)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(config_name) DO UPDATE SET
+                 trade_count=excluded.trade_count, win_rate=excluded.win_rate,
+                 avg_win_usd=excluded.avg_win_usd, avg_loss_usd=excluded.avg_loss_usd,
+                 expectancy_usd=excluded.expectancy_usd, profit_factor=excluded.profit_factor,
+                 max_drawdown_usd=excluded.max_drawdown_usd,
+                 median_hold_seconds=excluded.median_hold_seconds,
+                 status=excluded.status, updated_ts=excluded.updated_ts""",
+            (config_name, metrics.trade_count, metrics.win_rate, metrics.avg_win_usd,
+             metrics.avg_loss_usd, metrics.expectancy_usd, pf, metrics.max_drawdown_usd,
+             metrics.median_hold_seconds, status, ts),
+        )
+        self.conn.commit()
+
+    def leaderboard(self) -> list[sqlite3.Row]:
+        """Configs ranked by expectancy (TRUSTED first, then by expectancy desc)."""
+        return self.conn.execute(
+            """SELECT * FROM expectancy
+               ORDER BY CASE status WHEN 'TRUSTED' THEN 0 WHEN 'FAILING' THEN 1 ELSE 2 END,
+                        expectancy_usd DESC"""
         ).fetchall()
 
     # --- api call audit -------------------------------------------------------

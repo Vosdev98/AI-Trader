@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI-Trader — expectancy terminal</title>
+  <style>
+    :root { --bg:#0a0e0a; --panel:#0f150f; --fg:#9ef79e; --dim:#4f7f4f;
+            --good:#4ee44e; --bad:#ff5f56; --warn:#e6db74; --border:#1d2a1d; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--fg);
+           font:13px/1.5 "SFMono-Regular",Menlo,Consolas,monospace; }
+    header { padding:14px 20px; border-bottom:1px solid var(--border);
+             display:flex; gap:18px; align-items:baseline; flex-wrap:wrap; }
+    header h1 { font-size:15px; margin:0; letter-spacing:1px; }
+    .pill { padding:2px 8px; border:1px solid var(--border); border-radius:3px; color:var(--dim); }
+    .pill.live-on { color:var(--bad); border-color:var(--bad); }
+    .pill.live-off { color:var(--good); border-color:var(--good); }
+    main { padding:20px; }
+    .panel { background:var(--panel); border:1px solid var(--border); border-radius:5px;
+             padding:14px 16px; margin-bottom:20px; }
+    .panel h2 { font-size:12px; color:var(--dim); text-transform:uppercase;
+                letter-spacing:1px; margin:0 0 10px; }
+    table { width:100%; border-collapse:collapse; }
+    th,td { text-align:right; padding:6px 10px; border-bottom:1px solid var(--border); white-space:nowrap; }
+    th:first-child, td:first-child { text-align:left; }
+    th { color:var(--dim); font-weight:normal; }
+    tr:hover td { background:#121a12; cursor:pointer; }
+    .status { font-weight:bold; }
+    .TRUSTED { color:var(--good); }
+    .FAILING { color:var(--bad); }
+    .INSUFFICIENT { color:var(--warn); }
+    .pos { color:var(--good); } .neg { color:var(--bad); }
+    .muted { color:var(--dim); }
+    #detail td,#detail th { font-size:12px; }
+    .empty { color:var(--dim); padding:8px 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>▮ AI-TRADER</h1>
+    <span class="pill" id="live"></span>
+    <span class="pill" id="gate"></span>
+    <span class="pill" id="risk"></span>
+    <span class="pill" id="apicalls"></span>
+    <span class="muted" id="clock"></span>
+  </header>
+  <main>
+    <div class="panel">
+      <h2>Expectancy Leaderboard — net of all modeled costs</h2>
+      <table id="lb">
+        <thead><tr>
+          <th>config</th><th>status</th><th>trades</th><th>win%</th>
+          <th>expectancy $</th><th>avg win</th><th>avg loss</th>
+          <th>profit factor</th><th>max DD $</th><th>median hold</th>
+        </tr></thead>
+        <tbody><tr><td class="empty" colspan="10">no data yet — run paper mode</td></tr></tbody>
+      </table>
+    </div>
+    <div class="panel" id="detail" style="display:none">
+      <h2 id="detail-title">Trades</h2>
+      <table>
+        <thead><tr><th>exit ts</th><th>reason</th><th>size $</th><th>fill</th>
+          <th>exit</th><th>fees $</th><th>net $</th><th>gross $</th><th>hold s</th></tr></thead>
+        <tbody id="detail-body"></tbody>
+      </table>
+    </div>
+  </main>
+  <script>
+    const fmt = (v, d=4) => v === null || v === undefined ? "∞" : Number(v).toFixed(d);
+    const cls = v => v > 0 ? "pos" : v < 0 ? "neg" : "muted";
+    const hold = s => !s ? "-" : s >= 3600 ? (s/3600).toFixed(1)+"h"
+                       : s >= 60 ? (s/60).toFixed(1)+"m" : s.toFixed(0)+"s";
+
+    async function load() {
+      const st = await (await fetch("/api/status")).json();
+      const live = document.getElementById("live");
+      live.textContent = "LIVE: " + (st.live ? "ON" : "off");
+      live.className = "pill " + (st.live ? "live-on" : "live-off");
+      document.getElementById("gate").textContent =
+        `gate: N>=${st.gate.min_sample}, E>$${st.gate.min_expectancy_usd}`;
+      document.getElementById("risk").textContent =
+        `risk: ${Math.round(st.risk.max_position_pct*100)}%/pos · ${st.risk.max_concurrent_positions} max · kill ${Math.round(st.risk.daily_loss_kill_pct*100)}%`;
+      const a = st.api_calls || {};
+      document.getElementById("apicalls").textContent =
+        `api: ${a.network||0} net / ${a.cache||0} cache / ${a.fixture||0} fix`;
+      document.getElementById("clock").textContent = new Date().toLocaleTimeString();
+
+      const lb = await (await fetch("/api/leaderboard")).json();
+      const tb = document.querySelector("#lb tbody");
+      if (!lb.length) { tb.innerHTML = '<tr><td class="empty" colspan="10">no data yet — run paper mode</td></tr>'; return; }
+      tb.innerHTML = lb.map(r => `
+        <tr onclick="detail('${r.config_name}')">
+          <td>${r.config_name}</td>
+          <td class="status ${r.status}">${r.status}</td>
+          <td>${r.trade_count}</td>
+          <td>${(r.win_rate*100).toFixed(0)}</td>
+          <td class="${cls(r.expectancy_usd)}">${fmt(r.expectancy_usd)}</td>
+          <td class="pos">${fmt(r.avg_win_usd)}</td>
+          <td class="neg">${fmt(r.avg_loss_usd)}</td>
+          <td>${fmt(r.profit_factor,2)}</td>
+          <td class="neg">${fmt(r.max_drawdown_usd,2)}</td>
+          <td>${hold(r.median_hold_seconds)}</td>
+        </tr>`).join("");
+    }
+
+    async function detail(name) {
+      const rows = await (await fetch("/api/trades/"+name)).json();
+      document.getElementById("detail").style.display = "block";
+      document.getElementById("detail-title").textContent = "Trades — " + name;
+      document.getElementById("detail-body").innerHTML = rows.map(t => `
+        <tr>
+          <td>${new Date(t.exit_ts*1000).toLocaleTimeString()}</td>
+          <td>${t.exit_reason}</td>
+          <td>${fmt(t.size_usd,2)}</td>
+          <td>${fmt(t.fill_price,6)}</td>
+          <td>${fmt(t.exit_price,6)}</td>
+          <td class="neg">${fmt(t.fees_usd,3)}</td>
+          <td class="${cls(t.net_pnl_usd)}">${fmt(t.net_pnl_usd,3)}</td>
+          <td class="muted">${fmt(t.gross_pnl_usd,3)}</td>
+          <td>${hold(t.hold_seconds)}</td>
+        </tr>`).join("");
+    }
+
+    load();
+    setInterval(load, 5000);
+  </script>
+</body>
+</html>
