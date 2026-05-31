@@ -1,0 +1,31 @@
+# A stricter variant for A/B testing against near_grad_smartmoney.
+name: migrated_strict
+description: >
+  Only just-migrated tokens, tighter concentration and higher liquidity floor,
+  requires a 3-wallet smart-money cluster. Tighter stop, faster time exit.
+
+filters:
+  lp_burned: true
+  mint_renounced: true
+  freeze_renounced: true
+  not_honeypot: true
+  max_top_10_holder_pct: 0.15
+  max_dev_prior_rugs: 0
+  min_liquidity_usd: 30000
+  stage_in: [just_migrated]
+
+entry:
+  trigger: smart_money_cluster
+  min_wallets: 3
+  window_minutes: 5
+
+exit:
+  take_profit_ladder:
+    - { gain_pct: 0.40, sell_pct: 0.60 }
+    - { gain_pct: 1.00, sell_pct: 0.40 }
+  stop_loss_pct: 0.18
+  time_exit_minutes: 60
+  smart_money_exit: true
+
+position:
+  size_pct: 0.10

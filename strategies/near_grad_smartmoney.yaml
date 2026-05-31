@@ -1,0 +1,34 @@
+# Strategy = data. One file per config. Percentages are FRACTIONS (0.25 == 25%).
+name: near_grad_smartmoney
+description: >
+  Near-graduation / just-migrated tokens with clean security, low concentration,
+  and a clean dev, entered on a smart-money cluster buy. Laddered take-profit with
+  a hard stop and a smart-money-exit trigger.
+
+filters:
+  lp_burned: true
+  mint_renounced: true
+  freeze_renounced: true
+  not_honeypot: true
+  max_top_10_holder_pct: 0.25
+  max_dev_prior_rugs: 0
+  min_liquidity_usd: 15000
+  max_buy_tax: 0.05
+  max_sell_tax: 0.05
+  stage_in: [near_graduation, just_migrated]
+
+entry:
+  trigger: smart_money_cluster
+  min_wallets: 2
+  window_minutes: 10
+
+exit:
+  take_profit_ladder:
+    - { gain_pct: 0.50, sell_pct: 0.50 }   # +50% -> sell half
+    - { gain_pct: 1.50, sell_pct: 0.50 }   # +150% -> sell the rest
+  stop_loss_pct: 0.25                        # mandatory hard stop
+  time_exit_minutes: 120
+  smart_money_exit: true
+
+position:
+  size_pct: 0.10
