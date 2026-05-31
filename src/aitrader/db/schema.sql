@@ -1,0 +1,122 @@
+-- AI-Trader local store. Idempotent: safe to run on every startup.
+
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+-- Discovered tokens (identity / first-seen).
+CREATE TABLE IF NOT EXISTS tokens (
+    address      TEXT PRIMARY KEY,
+    chain        TEXT NOT NULL DEFAULT 'sol',
+    symbol       TEXT,
+    name         TEXT,
+    dev_address  TEXT,
+    first_seen_ts REAL NOT NULL,
+    last_seen_ts  REAL NOT NULL
+);
+
+-- Point-in-time merged snapshot of a token (overview + security + dev + stage).
+CREATE TABLE IF NOT EXISTS snapshots (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    address            TEXT NOT NULL,
+    ts                 REAL NOT NULL,
+    price_usd          REAL,
+    liquidity_usd      REAL,
+    market_cap_usd     REAL,
+    holder_count       INTEGER,
+    top_10_holder_pct  REAL,
+    dev_holding_pct    REAL,
+    is_honeypot        INTEGER,
+    mint_renounced     INTEGER,
+    freeze_renounced   INTEGER,
+    lp_burned          INTEGER,
+    buy_tax            REAL,
+    sell_tax           REAL,
+    dev_prior_rugs     INTEGER,
+    smart_money_holders INTEGER,
+    kol_holders        INTEGER,
+    stage              TEXT,
+    FOREIGN KEY (address) REFERENCES tokens(address)
+);
+CREATE INDEX IF NOT EXISTS idx_snapshots_addr_ts ON snapshots(address, ts);
+
+-- Raw market signals (smart-money buy/exit, KOL call, price surge).
+CREATE TABLE IF NOT EXISTS signals (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    signal_type    TEXT NOT NULL,
+    token_address  TEXT NOT NULL,
+    wallet_address TEXT,
+    signal_ts      INTEGER,
+    price_usd      REAL,
+    ingested_ts    REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_signals_token ON signals(token_address, signal_ts);
+CREATE INDEX IF NOT EXISTS idx_signals_type ON signals(signal_type, signal_ts);
+
+-- OHLCV candles for forward price tracking.
+CREATE TABLE IF NOT EXISTS klines (
+    address  TEXT NOT NULL,
+    time     INTEGER NOT NULL,
+    open     REAL NOT NULL,
+    high     REAL NOT NULL,
+    low      REAL NOT NULL,
+    close    REAL NOT NULL,
+    volume   REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (address, time)
+);
+
+-- Paper (and later live) trades.
+CREATE TABLE IF NOT EXISTS trades (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    config_name    TEXT NOT NULL,
+    address        TEXT NOT NULL,
+    mode           TEXT NOT NULL DEFAULT 'paper',   -- 'paper' | 'live'
+    status         TEXT NOT NULL DEFAULT 'open',     -- 'open' | 'closed'
+    signal_ts      REAL,
+    entry_ts       REAL,
+    entry_price    REAL,
+    fill_price     REAL,                              -- after latency+slippage
+    size_usd       REAL,
+    stop_price     REAL,
+    exit_ts        REAL,
+    exit_price     REAL,
+    exit_reason    TEXT,                              -- tp/stop/time/sm_exit
+    gross_pnl_usd  REAL,
+    fees_usd       REAL,
+    net_pnl_usd    REAL,
+    hold_seconds   REAL,
+    -- live drift bookkeeping
+    predicted_fill_price REAL,
+    actual_fill_price    REAL
+);
+CREATE INDEX IF NOT EXISTS idx_trades_config ON trades(config_name, status);
+
+-- Per-config expectancy (recomputed by the expectancy tracker).
+CREATE TABLE IF NOT EXISTS expectancy (
+    config_name        TEXT PRIMARY KEY,
+    trade_count        INTEGER NOT NULL DEFAULT 0,
+    win_rate           REAL,
+    avg_win_usd        REAL,
+    avg_loss_usd       REAL,
+    expectancy_usd     REAL,
+    profit_factor      REAL,
+    max_drawdown_usd   REAL,
+    median_hold_seconds REAL,
+    status             TEXT,        -- 'INSUFFICIENT' | 'TRUSTED' | 'FAILING'
+    updated_ts         REAL NOT NULL
+);
+
+-- Audit log of EVERY GMGN API call for cost/rate accounting. No secrets stored.
+CREATE TABLE IF NOT EXISTS api_calls (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          REAL NOT NULL,
+    endpoint    TEXT NOT NULL,
+    params_json TEXT,
+    status      INTEGER,
+    latency_ms  REAL,
+    source      TEXT,         -- 'network' | 'cache' | 'fixture'
+    ok          INTEGER,
+    attempts    INTEGER,
+    error       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_api_calls_ts ON api_calls(ts);
+CREATE INDEX IF NOT EXISTS idx_api_calls_endpoint ON api_calls(endpoint, ts);
