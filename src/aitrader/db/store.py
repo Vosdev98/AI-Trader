@@ -199,6 +199,12 @@ class Store:
         )
         self.conn.commit()
 
+    def expectancy_status(self, config_name: str) -> str | None:
+        row = self.conn.execute(
+            "SELECT status FROM expectancy WHERE config_name = ?", (config_name,)
+        ).fetchone()
+        return row["status"] if row else None
+
     def leaderboard(self) -> list[sqlite3.Row]:
         """Configs ranked by expectancy (TRUSTED first, then by expectancy desc)."""
         return self.conn.execute(

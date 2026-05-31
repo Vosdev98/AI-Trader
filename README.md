@@ -17,11 +17,16 @@ This is a multi-session build. Milestones:
 | # | Milestone | State |
 |---|-----------|-------|
 | 1 | Repo scaffold + GMGN client wrapper + fixture tests | ✅ |
-| 2 | Data ingestion + SQLite schema + polling loop | ⬜ |
-| 3 | Strategy-config loader + paper engine + realistic costs | ⬜ |
-| 4 | Expectancy tracker + dashboard leaderboard | ⬜ |
-| 5 | Risk manager + kill switches | ⬜ |
-| 6 | Gated live mode (LIVE=false) | ⬜ |
+| 2 | Data ingestion + SQLite schema + polling loop | ✅ |
+| 3 | Strategy-config loader + paper engine + realistic costs | ✅ |
+| 4 | Expectancy tracker + dashboard leaderboard | ✅ |
+| 5 | Risk manager + kill switches | ✅ |
+| 6 | Gated live mode (LIVE=false) | ✅ |
+
+> Live trading remains **disabled**. It stays off until you (a) review paper
+> expectancy, (b) see a config marked `TRUSTED`, (c) set `LIVE=true`, and (d)
+> explicitly wire a swap backend. Even then the risk manager re-checks every entry
+> server-side and auto-disables live on model drift.
 
 ## Requirements
 
@@ -64,6 +69,14 @@ Everything runs against **recorded GMGN fixtures** with no key. Once you add a r
 
 ```bash
 aitrader record-fixtures --address <TOKEN_MINT>
+```
+
+Then drive strategies over stored data and inspect the leaderboard:
+
+```bash
+aitrader paper-run            # run every strategy in strategies/ over stored data
+aitrader leaderboard          # ranked configs: TRUSTED / FAILING / INSUFFICIENT
+aitrader serve                # dark-terminal dashboard at http://127.0.0.1:8000
 ```
 
 `LIVE` stays `false`. Live trading is unlocked manually only after you review paper
