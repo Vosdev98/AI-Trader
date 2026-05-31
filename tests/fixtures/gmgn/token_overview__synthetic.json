@@ -1,0 +1,17 @@
+{
+  "code": 0,
+  "msg": "success",
+  "data": {
+    "token": {
+      "address": "So11111111111111111111111111111111111111112",
+      "symbol": "WIFDOG",
+      "name": "wif dog",
+      "price": 0.0023,
+      "liquidity": 42000.0,
+      "market_cap": 230000.0,
+      "holder_count": 812,
+      "top_10_holder_rate": 0.18,
+      "dev_token_burn_ratio": 0.0
+    }
+  }
+}

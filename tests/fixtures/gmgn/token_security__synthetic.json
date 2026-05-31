@@ -1,0 +1,13 @@
+{
+  "code": 0,
+  "msg": "success",
+  "data": {
+    "address": "So11111111111111111111111111111111111111112",
+    "is_honeypot": false,
+    "renounced_mint": true,
+    "renounced_freeze_account": true,
+    "lp_burned": true,
+    "buy_tax": 0.0,
+    "sell_tax": 0.0
+  }
+}

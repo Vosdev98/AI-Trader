@@ -1,0 +1,9 @@
+{
+  "code": 0,
+  "msg": "success",
+  "data": [
+    {"address": "Hold1111111111111111111111111111111111111111", "amount_percentage": 0.05, "is_smart_money": true, "is_kol": false},
+    {"address": "Hold2222222222222222222222222222222222222222", "amount_percentage": 0.04, "is_smart_money": false, "is_kol": true},
+    {"address": "Hold3333333333333333333333333333333333333333", "amount_percentage": 0.03, "is_smart_money": false, "is_kol": false}
+  ]
+}

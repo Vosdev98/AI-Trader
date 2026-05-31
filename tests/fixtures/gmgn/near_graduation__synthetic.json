@@ -1,0 +1,10 @@
+{
+  "code": 0,
+  "msg": "success",
+  "data": {
+    "rank": [
+      {"address": "Tok1111111111111111111111111111111111111111", "symbol": "WIFDOG", "liquidity": 42000.0, "stage": "near_graduation"},
+      {"address": "Tok2222222222222222222222222222222222222222", "symbol": "PONK", "liquidity": 18000.0, "stage": "near_graduation"}
+    ]
+  }
+}

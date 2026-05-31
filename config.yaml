@@ -1,0 +1,70 @@
+# Global configuration for the AI-Trader research bot.
+# Strategy definitions live in strategies/*.yaml (one file per strategy).
+# Secrets live in .env (gitignored). Nothing here is a secret.
+
+chain: sol
+
+gmgn:
+  base_url: "https://gmgn.ai"
+  timeout_seconds: 15.0
+  # Conservative because GMGN publishes no official rate limits. Tune once known.
+  max_requests_per_minute: 60
+  retry:
+    max_attempts: 4
+    backoff_base_seconds: 1.0   # 1s, 2s, 4s, 8s
+    backoff_max_seconds: 16.0
+  cache_ttl_seconds:
+    token_overview: 30
+    token_security: 300
+    dev_info: 600
+    holders: 60
+    signals: 15
+    token_list: 30
+    kline: 30
+
+# Realistic paper-trading cost model. Do NOT make these optimistic.
+costs:
+  gmgn_fee_pct_per_side: 0.01      # 1% per side => 2% round trip
+  priority_fee_sol: 0.006          # default priority fee per tx (SOL)
+  # Slippage scales with position size relative to pool liquidity:
+  #   slippage_pct = min(slippage_cap_pct, slippage_k * position_usd / liquidity_usd)
+  slippage_k: 0.5
+  slippage_cap_pct: 0.30
+  # Latency between signal and fill (seconds). Fill uses price AFTER this delay.
+  latency_seconds_min: 2.0
+  latency_seconds_max: 5.0
+
+# SOL/USD comes from GMGN's own SOL token price (single source of truth).
+sol:
+  mint: "So11111111111111111111111111111111111111112"
+  fallback_usd: 150.0              # used only if GMGN price is unavailable
+
+# Capital + risk. Risk limits are HARDCODED in risk/manager.py; values here may
+# only make them STRICTER, never looser.
+capital:
+  ceiling_usd: 50.0
+risk:
+  max_position_pct: 0.10           # 10% of current capital per position
+  max_concurrent_positions: 3
+  mandatory_stop_loss: true
+  daily_loss_kill_pct: 0.20        # halt all trading at -20% capital for the day
+  live_drift_disable_pct: 0.25     # auto-disable LIVE if live diverges >25% from paper
+
+# Expectancy gate: a config is only "trusted" past this sample size with positive
+# expectancy net of all modeled costs.
+gate:
+  min_sample: 50
+  min_expectancy_usd: 0.0          # must be strictly > this after costs
+
+polling:
+  trending_seconds: 60
+  new_tokens_seconds: 30
+  signals_seconds: 15
+  forward_track_seconds: 30
+
+storage:
+  db_path: "data/aitrader.db"
+
+web:
+  host: "127.0.0.1"
+  port: 8000
