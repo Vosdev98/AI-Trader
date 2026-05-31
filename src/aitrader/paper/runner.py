@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from ..config import AppConfig
 from ..db.store import Store
+from ..risk.manager import RiskManager
 from ..strategy import filters as filters_mod
 from ..strategy import signals as signals_mod
 from ..strategy.config import StrategyConfig
@@ -28,9 +29,10 @@ class RunReport:
 
 
 class PaperRunner:
-    def __init__(self, store: Store, config: AppConfig) -> None:
+    def __init__(self, store: Store, config: AppConfig, risk: RiskManager | None = None) -> None:
         self.store = store
         self.config = config
+        self.risk = risk or RiskManager(config)
 
     def _candles_after(self, address: str, after_ts: int) -> list[Candle]:
         return [
@@ -52,9 +54,9 @@ class PaperRunner:
         return None
 
     def position_size_usd(self, strategy: StrategyConfig) -> float:
-        # Requested size, capped by the hard risk limit. (Risk manager re-checks in M5.)
-        pct = min(strategy.position.size_pct, self.config.risk.max_position_pct)
-        return self.config.capital.ceiling_usd * pct
+        # Requested size, capped by the hardcoded risk ceiling (non-bypassable).
+        requested = self.config.capital.ceiling_usd * strategy.position.size_pct
+        return min(requested, self.risk.max_position_usd(self.config.capital.ceiling_usd))
 
     def run_strategy(self, strategy: StrategyConfig, cost: CostModel) -> RunReport:
         latency = (self.config.costs.latency_seconds_min + self.config.costs.latency_seconds_max) / 2.0
