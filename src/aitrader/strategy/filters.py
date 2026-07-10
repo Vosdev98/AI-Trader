@@ -93,4 +93,36 @@ def evaluate(filters: Filters, snapshot: Mapping[str, Any] | Any) -> FilterResul
         if v not in filters.stage_in:
             reasons.append(f"stage {v!r} not in {filters.stage_in}")
 
+    # ── selection gates (lenient: unknown value skips the check) ──────────────
+    def _max(key: str, cap: float | None, label: str) -> None:
+        if cap is None:
+            return
+        v = _get(snapshot, key)
+        if v is not None and v > cap:
+            reasons.append(f"{label} {v} > {cap}")
+
+    def _min(key: str, floor: float | None, label: str) -> None:
+        if floor is None:
+            return
+        v = _get(snapshot, key)
+        if v is not None and v < floor:
+            reasons.append(f"{label} {v} < {floor}")
+
+    _max("bundler_pct", filters.max_bundler_pct, "bundler_pct")
+    _max("sniper_pct", filters.max_sniper_pct, "sniper_pct")
+    _max("bot_degen_pct", filters.max_bot_degen_pct, "bot_degen_pct")
+    _min("top_10_holder_pct", filters.min_top_10_holder_pct, "top_10_holder_pct")
+    _min("age_hours", filters.min_age_hours, "age_hours")
+    _max("age_hours", filters.max_age_hours, "age_hours")
+    _min("kol_count", filters.min_kol_count, "kol_count")
+    _max("kol_count", filters.max_kol_count, "kol_count")
+    _min("smart_wallets", filters.min_smart_wallets, "smart_wallets")
+
+    if filters.require_dex_paid:
+        if not _truthy_flag(_get(snapshot, "dex_paid")):
+            reasons.append("dex_paid: required")
+    if filters.require_migrated:
+        if not _truthy_flag(_get(snapshot, "migrated")):
+            reasons.append("migrated: required")
+
     return FilterResult(passed=not reasons, reasons=reasons)

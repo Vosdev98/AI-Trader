@@ -1,0 +1,29 @@
+name: fresh_graduate
+description: >
+  FRESH LAUNCHES: just-migrated pump.fun coins (GMGN 'trenches' completed feed),
+  low mcap + clean-ish supply, entered right after graduation — the high-WR
+  near-graduation/migrated pocket. This is the constant fresh-launch channel.
+
+filters:
+  not_honeypot: true
+  require_migrated: true
+  max_bundler_pct: 0.30
+  max_top_10_holder_pct: 0.65
+
+entry:
+  trigger: momentum
+  source: trenches            # fresh migrations, not the trending megacaps
+  min_market_cap_usd: 15000
+  max_market_cap_usd: 120000
+
+exit:
+  take_profit_ladder:
+    - { gain_pct: 0.40, sell_pct: 0.50 }
+    - { gain_pct: 1.50, sell_pct: 0.30 }
+  stop_loss_pct: 0.30
+  trailing_stop_pct: 0.25
+  time_exit_minutes: 240
+
+position:
+  size_pct: 0.15
+  max_concurrent: 5

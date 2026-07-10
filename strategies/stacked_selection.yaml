@@ -1,0 +1,28 @@
+name: stacked_selection
+description: >
+  Stack the strongest independent edges: $50-500k mcap + dex_paid + clean bundlers.
+  20.2% peak-2x on n=440 with 8.2% survival. Scale out + trail.
+
+filters:
+  not_honeypot: true
+  require_migrated: true
+  require_dex_paid: true
+  max_bundler_pct: 0.15
+  max_top_10_holder_pct: 0.60
+
+entry:
+  trigger: momentum
+  source: trending
+  min_market_cap_usd: 50000
+  max_market_cap_usd: 500000
+
+exit:
+  take_profit_ladder:
+    - { gain_pct: 0.40, sell_pct: 0.50 }
+    - { gain_pct: 1.20, sell_pct: 0.30 }
+  stop_loss_pct: 0.30
+  trailing_stop_pct: 0.25
+  time_exit_minutes: 480
+
+position:
+  size_pct: 0.15

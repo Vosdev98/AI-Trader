@@ -1,0 +1,28 @@
+name: midcap_kol
+description: >
+  $50-150k mcap with 1-2 KOLs — 22.5% peak-2x and the best held-2x (4.5%). NOT a
+  KOL pile-in (3+ KOLs / accumulation is a fade signal); a light, early KOL touch.
+
+filters:
+  not_honeypot: true
+  require_migrated: true
+  max_bundler_pct: 0.15
+  min_kol_count: 1
+  max_kol_count: 2
+
+entry:
+  trigger: momentum
+  source: trending
+  min_market_cap_usd: 50000
+  max_market_cap_usd: 150000
+
+exit:
+  take_profit_ladder:
+    - { gain_pct: 0.40, sell_pct: 0.50 }
+    - { gain_pct: 1.50, sell_pct: 0.30 }
+  stop_loss_pct: 0.30
+  trailing_stop_pct: 0.25
+  time_exit_minutes: 720
+
+position:
+  size_pct: 0.15

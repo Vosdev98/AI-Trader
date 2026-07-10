@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Live Trades — AI-Trader</title>
+  <style>
+    :root {
+      --bg:#0a0e13; --surface:#121821; --surface-2:#0e141c; --track:#0b1119;
+      --border:#1e2733; --border-2:#283443; --ink:#e7edf4; --ink-2:#9aa7b4; --ink-3:#5f6b78;
+      --accent:#34d399; --good:#34d399; --warn:#f2c14e; --bad:#f2666e; --pos:#34d399; --neg:#f2666e;
+      --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+      --ui:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    }
+    * { box-sizing:border-box; } html,body{ margin:0; }
+    body { background:var(--bg); color:var(--ink); font:14px/1.5 var(--ui); padding:18px; }
+    .row { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+    h1 { font:650 20px var(--ui); margin:0; }
+    .dot { width:9px; height:9px; border-radius:50%; background:var(--ink-3); flex:none; }
+    .dot.on { background:var(--accent); box-shadow:0 0 0 3px rgba(52,211,153,.14); animation:pulse 1.8s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:.45;} }
+    .grow { flex:1 1 auto; }
+    .kpis { display:flex; gap:10px; flex-wrap:wrap; margin:14px 0 4px; }
+    .kpi { background:var(--surface); border:1px solid var(--border); border-radius:9px; padding:9px 14px; min-width:104px; }
+    .kpi b { display:block; font:600 18px var(--mono); }
+    .kpi span { font:10px var(--ui); color:var(--ink-3); text-transform:uppercase; letter-spacing:.5px; }
+    h2 { font:600 11px var(--ui); letter-spacing:1px; text-transform:uppercase; color:var(--ink-3); margin:20px 0 8px; }
+    .tablewrap { overflow-x:auto; border:1px solid var(--border); border-radius:10px; }
+    table { width:100%; border-collapse:collapse; min-width:640px; }
+    th,td { text-align:right; padding:7px 12px; white-space:nowrap; font:12px var(--mono); }
+    th:first-child,td:first-child, th:nth-child(2),td:nth-child(2) { text-align:left; }
+    th { color:var(--ink-3); font:600 10px var(--ui); letter-spacing:.5px; text-transform:uppercase;
+         border-bottom:1px solid var(--border-2); position:sticky; top:0; background:var(--surface-2); }
+    td { border-bottom:1px solid var(--border); }
+    tbody tr:hover { background:rgba(255,255,255,.02); }
+    .pos{color:var(--pos);} .neg{color:var(--neg);} .muted{color:var(--ink-3);}
+    .sym { color:var(--ink); font:600 12px var(--mono); }
+    .nm { color:var(--ink-3); font:11px var(--ui); margin-left:6px; }
+    .tag { font:600 9px var(--ui); color:var(--accent); border:1px solid #2b6b52; border-radius:4px; padding:1px 6px; }
+    .reason { font:10px var(--ui); color:var(--ink-2); text-transform:uppercase; letter-spacing:.4px;
+              border:1px solid var(--border-2); border-radius:4px; padding:1px 6px; }
+    .empty { color:var(--ink-3); font:12px var(--mono); padding:12px; text-align:left; }
+    .note { color:var(--ink-3); font:11px var(--ui); }
+    a.addr { color:var(--ink-3); text-decoration:none; } a.addr:hover{ color:var(--ink-2); }
+  </style>
+</head>
+<body>
+  <div class="row">
+    <h1>Live Trades</h1>
+    <span class="dot" id="dot" title="bots"></span>
+    <span class="note" id="state">—</span>
+    <span class="grow"></span>
+    <span class="note" id="updated"></span>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><b id="k-open">0</b><span>open</span></div>
+    <div class="kpi"><b id="k-unreal">—</b><span>unrealized $</span></div>
+    <div class="kpi"><b id="k-closed">0</b><span>closed (recent)</span></div>
+    <div class="kpi"><b id="k-realized">—</b><span>realized $ (shown)</span></div>
+  </div>
+
+  <h2>Open positions</h2>
+  <div class="tablewrap">
+    <table><thead><tr>
+      <th>coin</th><th>strategy</th><th>entry</th><th>mark</th><th>unreal %</th><th>unreal $</th><th>size $</th><th>age</th>
+    </tr></thead><tbody id="opens"><tr><td class="empty" colspan="8">no open positions</td></tr></tbody></table>
+  </div>
+
+  <h2>Recent closed trades</h2>
+  <div class="tablewrap">
+    <table><thead><tr>
+      <th>coin</th><th>strategy</th><th>entry</th><th>exit</th><th>net $</th><th>reason</th><th>hold</th><th>closed</th>
+    </tr></thead><tbody id="closed"><tr><td class="empty" colspan="8">no closed trades yet</td></tr></tbody></table>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const nows = () => Date.now() / 1000;
+    const fmt = (v,d=6) => (v===null||v===undefined||isNaN(v)) ? "—" : Number(v).toLocaleString(undefined,{maximumFractionDigits:d});
+    const money = (v,d=2) => (v===null||v===undefined||isNaN(v)) ? "—" : (v<0?"-$":"$")+Math.abs(v).toLocaleString(undefined,{minimumFractionDigits:d,maximumFractionDigits:d});
+    const signed = (v,d=2) => (v===null||v===undefined||isNaN(v)) ? "—" : (v>=0?"+":"")+Number(v).toFixed(d);
+    const cls = v => (v===null||v===undefined||isNaN(v)) ? "muted" : v>0?"pos":v<0?"neg":"muted";
+    const short = a => a ? (a.length>13 ? a.slice(0,5)+"…"+a.slice(-4) : a) : "?";
+    const dur = s => { if(s===null||s===undefined||isNaN(s)) return "—"; s=Math.max(0,s);
+      return s>=3600 ? (s/3600).toFixed(1)+"h" : s>=60 ? (s/60).toFixed(0)+"m" : s.toFixed(0)+"s"; };
+    const age = ts => ts ? dur(nows()-ts) : "—";
+    const when = ts => { if(!ts) return "—"; try{return new Date(ts*1000).toLocaleTimeString();}catch(e){return "—";} };
+    const coin = t => `<span class="sym">${t.symbol||short(t.address)}</span>`
+      + (t.name && t.name!==t.symbol ? `<span class="nm">${t.name}</span>` : "")
+      + ` <a class="addr" href="https://gmgn.ai/sol/token/${t.address}" target="_blank" title="${t.address}">↗</a>`;
+
+    async function load(){
+      let d;
+      try { d = await (await fetch("/api/tape")).json(); } catch(e){ return; }
+
+      $("dot").className = "dot " + (d.bots_running ? "on" : "");
+      $("state").textContent = d.bots_running ? (d.marks_live ? "bots running · live marks" : "bots running") : "bots stopped";
+      $("updated").textContent = "updated " + new Date().toLocaleTimeString();
+
+      const opens = d.open || [], closed = d.closed || [];
+      $("k-open").textContent = d.open_count ?? opens.length;
+      $("k-closed").textContent = closed.length;
+      const unreal = opens.reduce((a,t)=> a + (Number.isFinite(t.unreal_usd)?t.unreal_usd:0), 0);
+      const anyMark = opens.some(t=>t.unreal_usd!=null);
+      $("k-unreal").innerHTML = anyMark ? `<span class="${cls(unreal)}">${money(unreal)}</span>` : "—";
+      const realized = closed.reduce((a,t)=> a + (Number.isFinite(t.net_pnl_usd)?t.net_pnl_usd:0), 0);
+      $("k-realized").innerHTML = `<span class="${cls(realized)}">${money(realized)}</span>`;
+
+      $("opens").innerHTML = opens.length ? opens.map(t=>`<tr>
+        <td>${coin(t)}</td>
+        <td><span class="tag">${t.strategy}</span></td>
+        <td>${fmt(t.entry)}</td>
+        <td>${t.mark!=null?fmt(t.mark):'<span class="muted">—</span>'}</td>
+        <td class="${cls(t.unreal_pct)}">${t.unreal_pct!=null?signed(t.unreal_pct,1)+"%":"—"}</td>
+        <td class="${cls(t.unreal_usd)}">${t.unreal_usd!=null?money(t.unreal_usd):"—"}</td>
+        <td class="muted">${money(t.size_usd,0)}</td>
+        <td class="muted">${age(t.entry_ts)}</td></tr>`).join("")
+        : '<tr><td class="empty" colspan="8">no open positions</td></tr>';
+
+      $("closed").innerHTML = closed.length ? closed.map(t=>`<tr>
+        <td>${coin(t)}</td>
+        <td><span class="tag">${t.strategy}</span></td>
+        <td>${fmt(t.entry)}</td>
+        <td>${fmt(t.exit)}</td>
+        <td class="${cls(t.net_pnl_usd)}">${money(t.net_pnl_usd)}</td>
+        <td><span class="reason">${t.reason||"—"}</span></td>
+        <td class="muted">${dur(t.hold_seconds)}</td>
+        <td class="muted">${when(t.exit_ts)}</td></tr>`).join("")
+        : '<tr><td class="empty" colspan="8">no closed trades yet</td></tr>';
+    }
+    load();
+    setInterval(load, 3000);
+  </script>
+</body>
+</html>

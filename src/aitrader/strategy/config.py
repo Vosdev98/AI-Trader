@@ -30,14 +30,43 @@ class Filters(BaseModel):
     max_buy_tax: float | None = None
     max_sell_tax: float | None = None
     stage_in: list[str] | None = None
+    # ── momentum / selection extensions (fractions unless noted; None = ignore) ──
+    # Unlike the safety flags above (unknown => FAIL, we never trade on missing safety
+    # data), an unknown value for these SELECTION gates is lenient (skipped) so a
+    # missing GMGN field doesn't silently reject every live candidate.
+    max_bundler_pct: float | None = None
+    max_sniper_pct: float | None = None
+    min_top_10_holder_pct: float | None = None     # concentration-contrarian FLOOR
+    max_bot_degen_pct: float | None = None
+    require_dex_paid: bool | None = None
+    require_migrated: bool | None = None
+    min_age_hours: float | None = None
+    max_age_hours: float | None = None
+    min_kol_count: int | None = None
+    max_kol_count: int | None = None
+    min_smart_wallets: int | None = None
 
 
 class Entry(BaseModel):
-    """Entry trigger. Only ``smart_money_cluster`` is implemented today."""
+    """Entry trigger.
 
-    trigger: str = "smart_money_cluster"
+    - ``smart_money_cluster`` (batch paper-run): N distinct GMGN smart-money wallets
+      buy within ``window_minutes``.
+    - ``rugradar_convergence`` (live paper-run): each Rug Radar convergence event is
+      a pre-formed entry; ``min_wallets`` gates tracked-wallet count and the optional
+      MC band targets the $50-150k sweet spot.
+    """
+
+    trigger: str = "smart_money_cluster"       # + "momentum", "rugradar_convergence"
+    source: str = "trending"                    # discovery lane: trending|trenches|signal|convergence
     min_wallets: int = 2
     window_minutes: float = 10.0
+    min_market_cap_usd: float | None = None
+    max_market_cap_usd: float | None = None
+    # momentum gates (used when trigger == "momentum")
+    min_price_change_5m: float | None = None    # fraction, e.g. 0.10 = +10% over 5m
+    min_buy_share: float | None = None          # fraction of window txns that are buys
+    min_swaps: int | None = None
 
 
 class TakeProfitRung(BaseModel):
@@ -55,6 +84,7 @@ class TakeProfitRung(BaseModel):
 class Exit(BaseModel):
     take_profit_ladder: list[TakeProfitRung] = Field(default_factory=list)
     stop_loss_pct: float = 0.25                        # MANDATORY (>0)
+    trailing_stop_pct: float | None = None             # trail from high-water mark; None disables
     time_exit_minutes: float | None = None
     smart_money_exit: bool = False
 
@@ -67,7 +97,8 @@ class Exit(BaseModel):
 
 
 class Position(BaseModel):
-    size_pct: float = 0.10                              # requested; risk manager caps it
+    size_pct: float = 0.10                              # fraction of the strategy's OWN $100 book per trade
+    max_concurrent: int | None = None                  # per-strategy concurrency (None = global default)
 
 
 class StrategyConfig(BaseModel):
@@ -80,7 +111,9 @@ class StrategyConfig(BaseModel):
 
     @classmethod
     def from_yaml(cls, path: Path | str) -> "StrategyConfig":
-        data = yaml.safe_load(Path(path).read_text()) or {}
+        # UTF-8 explicitly — descriptions contain non-ASCII (e.g. en/em dashes) and
+        # Path.read_text() defaults to cp1252 on Windows, which would mangle them.
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
         return cls.model_validate(data)
 
 

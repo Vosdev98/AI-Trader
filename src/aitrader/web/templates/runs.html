@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Run history — AI-Trader</title>
+  <style>
+    :root {
+      --bg:#0a0e13; --surface:#121821; --surface-2:#0e141c; --track:#0b1119;
+      --border:#1e2733; --border-2:#283443; --ink:#e7edf4; --ink-2:#9aa7b4; --ink-3:#5f6b78;
+      --accent:#34d399; --good:#34d399; --warn:#f2c14e; --bad:#f2666e; --gold:#f4c14e;
+      --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+      --ui:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    }
+    * { box-sizing:border-box; } html,body{ margin:0; }
+    body { background:var(--bg); color:var(--ink); font:14px/1.5 var(--ui); padding:20px; }
+    .row { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+    h1 { font:650 20px var(--ui); margin:0; }
+    .note { color:var(--ink-3); font:12px var(--ui); }
+    .grow { flex:1 1 auto; }
+    .tablewrap { overflow-x:auto; border:1px solid var(--border); border-radius:10px; margin-top:16px; }
+    table { width:100%; border-collapse:collapse; min-width:560px; }
+    th,td { text-align:right; padding:9px 13px; white-space:nowrap; font:12px var(--mono); }
+    th:first-child,td:first-child { text-align:left; }
+    th { color:var(--ink-3); font:600 10px var(--ui); letter-spacing:.5px; text-transform:uppercase;
+      border-bottom:1px solid var(--border-2); background:var(--surface-2); }
+    td { border-bottom:1px solid var(--border); }
+    tr.run { cursor:pointer; } tr.run:hover { background:rgba(255,255,255,.03); }
+    .pos{color:var(--pos,var(--good));} .neg{color:var(--bad);} .muted{color:var(--ink-3);}
+    .badge { font:600 9px var(--ui); border-radius:5px; padding:2px 7px; border:1px solid var(--border-2); }
+    .badge.active { color:var(--accent); border-color:#2b6b52; background:rgba(52,211,153,.1); }
+    .badge.archived { color:var(--ink-3); }
+    .detail td { background:var(--surface-2); }
+    .detail table { min-width:0; margin:2px 0; }
+    .detail th { background:none; }
+    .empty { color:var(--ink-3); font:12px var(--mono); padding:14px; text-align:left; }
+    .chev { color:var(--ink-3); display:inline-block; width:12px; }
+  </style>
+</head>
+<body>
+  <div class="row">
+    <h1>Run history</h1>
+    <span class="note">every competition run — archived, never deleted · click a run for its breakdown</span>
+    <span class="grow"></span>
+    <span class="note" id="updated"></span>
+  </div>
+  <div class="tablewrap">
+    <table><thead><tr>
+      <th>Run</th><th>status</th><th>started</th><th>duration</th><th>strats</th>
+      <th>trades</th><th>win %</th><th>net $</th><th>return %</th><th>best / worst</th><th>volume $</th>
+    </tr></thead><tbody id="rows"><tr><td class="empty" colspan="11">loading…</td></tr></tbody></table>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const money = v => (v===null||v===undefined||isNaN(v)) ? "—" : (v<0?"-$":"$")+Math.abs(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+    const cls = v => (v>0?"pos":v<0?"neg":"muted");
+    const when = ts => { if(!ts) return "—"; try { return new Date(ts*1000).toLocaleString(); } catch(e){ return "—"; } };
+    const dur = (a,b) => { if(!a) return "—"; const s=Math.max(0,(b||Date.now()/1000)-a);
+      return s>=86400 ? (s/86400).toFixed(1)+"d" : s>=3600 ? (s/3600).toFixed(1)+"h" : s>=60 ? (s/60).toFixed(0)+"m" : s.toFixed(0)+"s"; };
+    const expanded = {};
+
+    async function detailRows(id){
+      let d; try { d = await (await fetch("/api/run/"+id)).json(); } catch(e){ return '<tr class="detail"><td colspan="11" class="empty">error</td></tr>'; }
+      const s = d.strategies||[];
+      if(!s.length) return '<tr class="detail"><td colspan="11" class="empty">no closed trades in this run</td></tr>';
+      const body = s.map(r=>`<tr><td>${r.config_name}</td><td>${r.trades}</td>
+        <td>${r.trades?Math.round(100*r.wins/r.trades):0}% win</td>
+        <td class="${cls(r.net_pnl_usd)}">${money(r.net_pnl_usd)}</td></tr>`).join("");
+      return `<tr class="detail"><td colspan="11"><table><thead><tr><th>strategy</th><th>trades</th><th>win</th><th>net $</th></tr></thead><tbody>${body}</tbody></table></td></tr>`;
+    }
+
+    async function toggle(id){ expanded[id] = !expanded[id]; await load(); }
+
+    async function load(){
+      let d; try { d = await (await fetch("/api/runs")).json(); } catch(e){ return; }
+      $("updated").textContent = "updated " + new Date().toLocaleTimeString();
+      const runs = d.runs||[];
+      const parts = [];
+      for(const r of runs){
+        const label = r.label ? `${r.label}` : `Run #${r.id}`;
+        const win = r.win_rate==null ? "—" : Math.round(r.win_rate*100)+"%";
+        const ret = r.return_pct==null ? "—" : (r.return_pct>=0?"+":"")+r.return_pct.toFixed(1)+"%";
+        const openTxt = r.open_count ? ` <span class="muted">+${r.open_count} open</span>` : "";
+        parts.push(`<tr class="run" onclick="toggle(${r.id})">
+          <td><span class="chev">${expanded[r.id]?"▾":"▸"}</span> ${label}${r.active?' <span class="badge active">ACTIVE</span>':''}</td>
+          <td>${r.active?'<span class="badge active">live</span>':'<span class="badge archived">archived</span>'}</td>
+          <td class="muted">${when(r.started_at)}</td>
+          <td class="muted">${dur(r.started_at, r.ended_at)}</td>
+          <td>${r.strategies}</td>
+          <td>${r.closed_count} <span class="muted">closed</span>${openTxt}</td>
+          <td>${win} <span class="muted">(${r.wins||0}/${r.losses||0})</span></td>
+          <td class="${cls(r.net_pnl_usd)}">${money(r.net_pnl_usd)}</td>
+          <td class="${cls(r.return_pct)}">${ret}</td>
+          <td class="muted"><span class="pos">${money(r.best_trade_usd)}</span> / <span class="neg">${money(r.worst_trade_usd)}</span></td>
+          <td class="muted">${money(r.volume_usd)}</td></tr>`);
+        if(expanded[r.id]) parts.push(await detailRows(r.id));
+      }
+      $("rows").innerHTML = parts.join("") || '<tr><td class="empty" colspan="11">no runs yet</td></tr>';
+    }
+    load();
+    setInterval(load, 8000);
+  </script>
+</body>
+</html>

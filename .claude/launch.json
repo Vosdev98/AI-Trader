@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dashboard",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set \"PYTHONPATH=C:\\Users\\User\\Desktop\\Apps\\AI-Trader\\src\" && \"C:\\Users\\User\\Desktop\\Apps\\AI-Trader\\.venv\\Scripts\\python.exe\" -m aitrader serve --no-browser --port 8000"
+      ],
+      "port": 8000
+    }
+  ]
+}

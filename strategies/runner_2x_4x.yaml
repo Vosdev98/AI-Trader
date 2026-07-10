@@ -1,0 +1,34 @@
+# Strategy = data. Percentages are FRACTIONS (1.00 == +100%). sell_pct is a fraction
+# of the ORIGINAL position size.
+name: runner_2x_4x
+description: >
+  DJ's runner exit. Bank HALF at +100% (2x), the other HALF at +300% (4x). A -50%
+  trailing stop from the high-water mark sells whatever is left if it retraces 50%
+  off its peak (so a banked runner that rolls over is closed out), and a wide -50%
+  hard stop gives it wiggle room before it ever pumps. Same "let it run" entry as
+  high_risk_runner but a 50/50 FULL-exit ladder instead of keeping a runner slice —
+  a clean A/B on exit style. Big target, so mcap-capped to leave room for a 4x.
+
+filters:
+  not_honeypot: true
+  require_migrated: true
+  max_bundler_pct: 0.40           # runners are messy — loose book
+
+entry:
+  trigger: momentum
+  source: trending
+  min_price_change_5m: 0.08       # only real movers
+  min_market_cap_usd: 20000
+  max_market_cap_usd: 250000      # needs headroom for a 4x (~$1M)
+
+exit:
+  take_profit_ladder:
+    - { gain_pct: 1.00, sell_pct: 0.50 }   # +100% (2x)  -> sell HALF
+    - { gain_pct: 3.00, sell_pct: 0.50 }   # +300% (4x)  -> sell the OTHER half
+  stop_loss_pct: 0.50             # wide -50% hard stop — wiggle room
+  trailing_stop_pct: 0.50         # -50% trail off the high-water; protects a banked runner
+  time_exit_minutes: 1440         # 24h leash — winners tend to peak 12-24h
+
+position:
+  size_pct: 0.20                  # 20% of its own $100 book per shot
+  max_concurrent: 4               # several shots — most will hit the -50% stop

@@ -1,0 +1,31 @@
+# Strategy = data. Percentages are FRACTIONS. sell_pct is a fraction of ORIGINAL size.
+name: moonbag_runner
+description: >
+  De-risk fast, then ride a free moonbag. Bank 60% at +50% (more than the stake back),
+  another 20% at +200%, then let the last 20% ride on a very wide -60% trailing stop for
+  a moonshot tail. Wide -45% hard stop. Tests whether recovering the stake early and
+  letting a small slice run beats a symmetric ladder.
+
+filters:
+  not_honeypot: true
+  require_migrated: true
+  max_bundler_pct: 0.35
+
+entry:
+  trigger: momentum
+  source: trending
+  min_price_change_5m: 0.05
+  min_market_cap_usd: 20000
+  max_market_cap_usd: 300000
+
+exit:
+  take_profit_ladder:
+    - { gain_pct: 0.50, sell_pct: 0.60 }   # +50%  -> bank 60% (stake back and then some)
+    - { gain_pct: 2.00, sell_pct: 0.20 }   # +200% -> bank another 20%
+  stop_loss_pct: 0.45
+  trailing_stop_pct: 0.60         # last 20% rides on a very wide trail (the moonbag)
+  time_exit_minutes: 1440
+
+position:
+  size_pct: 0.15
+  max_concurrent: 4

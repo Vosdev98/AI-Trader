@@ -1,0 +1,21 @@
+name: pure_momentum
+description: >
+  BASELINE / control — buy top 5m gainers, no selection filter. Expected to
+  UNDERPERFORM (raw acceleration was below baseline, 14.7%, in the data). This is the
+  bar every selection strategy must beat; if it wins, our "edge" is imaginary.
+
+filters:
+  not_honeypot: true
+
+entry:
+  trigger: momentum
+  source: trending
+  min_price_change_5m: 0.10        # top movers
+
+exit:
+  stop_loss_pct: 0.25
+  trailing_stop_pct: 0.20
+  time_exit_minutes: 240
+
+position:
+  size_pct: 0.10

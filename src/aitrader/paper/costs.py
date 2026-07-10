@@ -2,7 +2,8 @@
 
 Components (all configurable in ``config.yaml``):
 - GMGN fee: 1% per side (2% round trip), charged on notional.
-- Priority fee: a flat SOL amount per transaction, converted to USD via SOL price.
+- Priority fee + Jito tip: a flat SOL amount paid on EVERY transaction (entry and
+  each partial exit), converted to USD via SOL price.
 - Slippage: scales with position size relative to pool liquidity, capped. Buys fill
   HIGHER, sells fill LOWER.
 """
@@ -21,6 +22,7 @@ class CostModel:
     slippage_k: float
     slippage_cap_pct: float
     sol_price_usd: float
+    jito_tip_sol: float = 0.0
 
     @classmethod
     def from_config(cls, costs: CostsConfig, sol_price_usd: float) -> "CostModel":
@@ -30,6 +32,7 @@ class CostModel:
             slippage_k=costs.slippage_k,
             slippage_cap_pct=costs.slippage_cap_pct,
             sol_price_usd=sol_price_usd,
+            jito_tip_sol=costs.jito_tip_sol,
         )
 
     def slippage_pct(self, position_usd: float, liquidity_usd: float) -> float:
@@ -48,4 +51,5 @@ class CostModel:
         return abs(notional_usd) * self.fee_pct_per_side
 
     def priority_fee_usd(self) -> float:
-        return self.priority_fee_sol * self.sol_price_usd
+        # Flat SOL cost paid on EVERY transaction: priority fee + Jito bundle tip.
+        return (self.priority_fee_sol + self.jito_tip_sol) * self.sol_price_usd

@@ -3,123 +3,347 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AI-Trader — expectancy terminal</title>
+  <title>AI-Trader — paper competition</title>
   <style>
-    :root { --bg:#0a0e0a; --panel:#0f150f; --fg:#9ef79e; --dim:#4f7f4f;
-            --good:#4ee44e; --bad:#ff5f56; --warn:#e6db74; --border:#1d2a1d; }
+    :root {
+      --bg:#0a0e13; --surface:#121821; --surface-2:#0e141c; --track:#0b1119;
+      --border:#1e2733; --border-2:#283443;
+      --ink:#e7edf4; --ink-2:#9aa7b4; --ink-3:#5f6b78;
+      --accent:#34d399; --accent-dim:rgba(52,211,153,.14);
+      --good:#34d399; --warn:#f2c14e; --bad:#f2666e;
+      --pos:#34d399; --neg:#f2666e;
+      --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+      --ui:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+      --radius:10px; --shadow:0 1px 0 rgba(255,255,255,.02),0 8px 24px rgba(0,0,0,.35);
+    }
     * { box-sizing:border-box; }
-    body { margin:0; background:var(--bg); color:var(--fg);
-           font:13px/1.5 "SFMono-Regular",Menlo,Consolas,monospace; }
-    header { padding:14px 20px; border-bottom:1px solid var(--border);
-             display:flex; gap:18px; align-items:baseline; flex-wrap:wrap; }
-    header h1 { font-size:15px; margin:0; letter-spacing:1px; }
-    .pill { padding:2px 8px; border:1px solid var(--border); border-radius:3px; color:var(--dim); }
-    .pill.live-on { color:var(--bad); border-color:var(--bad); }
-    .pill.live-off { color:var(--good); border-color:var(--good); }
-    main { padding:20px; }
-    .panel { background:var(--panel); border:1px solid var(--border); border-radius:5px;
-             padding:14px 16px; margin-bottom:20px; }
-    .panel h2 { font-size:12px; color:var(--dim); text-transform:uppercase;
-                letter-spacing:1px; margin:0 0 10px; }
+    html,body { margin:0; }
+    body { background:radial-gradient(1200px 600px at 70% -10%, #101823 0%, var(--bg) 60%);
+           color:var(--ink); font:14px/1.5 var(--ui); min-height:100vh; }
+    .wrap { max-width:1180px; margin:0 auto; padding:22px 22px 60px; }
+
+    /* header */
+    header { display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:18px; }
+    .brand { display:flex; align-items:center; gap:11px; }
+    .brand .glyph { width:30px; height:30px; border-radius:8px; display:grid; place-items:center;
+      background:linear-gradient(145deg,#1c6b4f,#0e3a2b); border:1px solid #2b6b52; }
+    .brand h1 { font-size:16px; font-weight:650; letter-spacing:.3px; margin:0; }
+    .brand .sub { color:var(--ink-3); font-size:12px; margin-top:1px; }
+    header .spacer { flex:1; }
+    .pill { font:600 11px var(--ui); letter-spacing:.4px; text-transform:uppercase;
+      padding:4px 10px; border-radius:999px; border:1px solid var(--border-2); color:var(--ink-2); }
+    .pill.paper { color:var(--accent); border-color:#2b6b52; background:var(--accent-dim); }
+    .pill.live { color:var(--bad); border-color:#5a2b2f; background:rgba(242,102,110,.12); }
+    .clock { color:var(--ink-3); font:12px var(--mono); }
+
+    .meta { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:20px; }
+    .chip { font:11px var(--mono); color:var(--ink-3); background:var(--surface-2);
+      border:1px solid var(--border); border-radius:6px; padding:5px 9px; }
+    .chip b { color:var(--ink-2); font-weight:600; }
+
+    .panel { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius);
+      box-shadow:var(--shadow); padding:16px 18px; margin-bottom:16px; }
+    .panel > .h { display:flex; align-items:center; gap:10px; margin:0 0 14px; }
+    .panel > .h h2 { font-size:11px; font-weight:600; letter-spacing:1.2px; text-transform:uppercase;
+      color:var(--ink-3); margin:0; }
+    .grow { flex:1; }
+
+    /* controls */
+    .controls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+    button { display:inline-flex; align-items:center; gap:7px; font:600 13px var(--ui);
+      color:var(--ink); background:var(--surface-2); border:1px solid var(--border-2);
+      border-radius:8px; padding:8px 13px; cursor:pointer; transition:.15s border-color,.15s background,.15s transform; }
+    button:hover:not(:disabled) { border-color:#3a4a5c; background:#131b25; }
+    button:active:not(:disabled) { transform:translateY(1px); }
+    button:disabled { opacity:.38; cursor:not-allowed; }
+    button svg { width:14px; height:14px; }
+    button.primary { color:#062a1e; background:var(--accent); border-color:var(--accent); }
+    button.primary:hover:not(:disabled) { background:#42e0a6; }
+    button.danger { color:var(--bad); border-color:#4a2b30; }
+    button.danger:hover:not(:disabled) { border-color:var(--bad); background:rgba(242,102,110,.1); }
+    .botstat { display:flex; align-items:center; gap:8px; color:var(--ink-2); font:12px var(--mono); margin-left:2px; }
+    .dot { width:9px; height:9px; border-radius:50%; background:var(--ink-3); flex:none; }
+    .dot.on { background:var(--accent); box-shadow:0 0 0 3px var(--accent-dim); animation:pulse 1.8s infinite; }
+    @keyframes pulse { 0%,100%{box-shadow:0 0 0 3px var(--accent-dim);} 50%{box-shadow:0 0 0 6px rgba(52,211,153,.05);} }
+
+    /* equity hero */
+    .equity { display:grid; grid-template-columns:minmax(200px,300px) 1fr; gap:22px; align-items:center; }
+    .eq-num { font:700 40px/1 var(--mono); letter-spacing:-1px; }
+    .eq-sub { color:var(--ink-3); font:12px var(--mono); margin-top:8px; }
+    .eq-delta { font:600 13px var(--mono); margin-top:6px; }
+    .goalbar { margin-top:14px; height:8px; border-radius:99px; background:var(--track);
+      border:1px solid var(--border); overflow:hidden; position:relative; }
+    .goalbar > i { display:block; height:100%; background:linear-gradient(90deg,#1d8f68,var(--accent)); border-radius:99px; transition:width .6s; }
+    .eq-chart { min-width:0; }
+    .eq-chart svg { width:100%; height:120px; display:block; }
+    .empty { color:var(--ink-3); font:12px var(--mono); padding:10px 0; }
+
+    /* table */
     table { width:100%; border-collapse:collapse; }
-    th,td { text-align:right; padding:6px 10px; border-bottom:1px solid var(--border); white-space:nowrap; }
-    th:first-child, td:first-child { text-align:left; }
-    th { color:var(--dim); font-weight:normal; }
-    tr:hover td { background:#121a12; cursor:pointer; }
-    .status { font-weight:bold; }
-    .TRUSTED { color:var(--good); }
-    .FAILING { color:var(--bad); }
-    .INSUFFICIENT { color:var(--warn); }
-    .pos { color:var(--good); } .neg { color:var(--bad); }
-    .muted { color:var(--dim); }
-    #detail td,#detail th { font-size:12px; }
-    .empty { color:var(--dim); padding:8px 0; }
+    th,td { text-align:right; padding:9px 12px; white-space:nowrap; }
+    th:first-child,td:first-child { text-align:left; }
+    th { color:var(--ink-3); font:600 11px var(--ui); letter-spacing:.6px; text-transform:uppercase;
+      border-bottom:1px solid var(--border-2); }
+    tbody td { border-bottom:1px solid var(--border); font:13px var(--mono); color:var(--ink); }
+    tbody tr { transition:background .12s; }
+    tbody tr.clickable:hover td { background:#131c26; cursor:pointer; }
+    tbody tr:last-child td { border-bottom:none; }
+    .cfg { font:600 13px var(--ui); color:var(--ink); }
+    .badge { display:inline-flex; align-items:center; gap:6px; font:600 11px var(--ui);
+      letter-spacing:.3px; padding:3px 9px; border-radius:999px; border:1px solid transparent; }
+    .badge .d { width:7px; height:7px; border-radius:50%; }
+    .badge.TRUSTED { color:var(--good); background:rgba(52,211,153,.1); border-color:#2b6b52; }
+    .badge.TRUSTED .d { background:var(--good); }
+    .badge.FAILING { color:var(--bad); background:rgba(242,102,110,.1); border-color:#5a2b30; }
+    .badge.FAILING .d { background:var(--bad); }
+    .badge.INSUFFICIENT { color:var(--warn); background:rgba(242,193,78,.1); border-color:#5c4a20; }
+    .badge.INSUFFICIENT .d { background:var(--warn); }
+    .barcell { position:relative; }
+    .bar { position:relative; display:inline-block; min-width:52px; text-align:right; }
+    .bar > i { position:absolute; right:0; bottom:-3px; height:2px; border-radius:2px; background:var(--ink-3); opacity:.5; }
+    .pos { color:var(--pos); } .neg { color:var(--neg); } .muted { color:var(--ink-3); }
+    @media (max-width:720px){ .equity{grid-template-columns:1fr;} .eq-num{font-size:32px;} .tablewrap{overflow-x:auto;} }
+    .tablewrap { overflow-x:auto; }
+
+    /* strategy competition grid — one "window" per strategy */
+    .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:14px; }
+    .card { background:var(--surface-2); border:1px solid var(--border); border-radius:var(--radius);
+      padding:14px; display:flex; flex-direction:column; gap:11px; }
+    .card-h { display:flex; align-items:center; gap:8px; }
+    .card-h .cfg { font:650 14px var(--ui); color:var(--ink); }
+    button.icon { padding:5px; background:transparent; border:1px solid var(--border); border-radius:7px; }
+    button.icon svg { width:14px; height:14px; margin:0; }
+    button.icon:hover { border-color:var(--accent); }
+    .thesis { color:var(--ink-2); font:12px/1.5 var(--ui); }
+    .rules { display:flex; flex-wrap:wrap; gap:5px; }
+    .rule { font:11px var(--mono); color:var(--ink-3); background:var(--track);
+      border:1px solid var(--border); border-radius:5px; padding:2px 7px; }
+    .statrow { display:flex; gap:6px; border-top:1px solid var(--border); border-bottom:1px solid var(--border); padding:10px 0; }
+    .stat { flex:1; text-align:center; min-width:0; }
+    .stat b { display:block; font:600 15px var(--mono); }
+    .stat span { font:9px var(--ui); color:var(--ink-3); text-transform:uppercase; letter-spacing:.5px; }
+    .trades { display:flex; flex-direction:column; max-height:158px; overflow-y:auto; }
+    .trow { display:flex; align-items:center; gap:8px; font:12px var(--mono); padding:4px 0; border-bottom:1px solid var(--border); }
+    .trow:last-child { border-bottom:none; }
+    .trow .tag { font:600 9px var(--ui); color:var(--accent); border:1px solid #2b6b52; border-radius:4px; padding:1px 5px; }
+    .trow .treason { color:var(--ink-3); min-width:36px; }
+    .trow .tsym { color:var(--ink-2); }
+    .bookbar { position:relative; height:16px; background:var(--track); border:1px solid var(--border);
+      border-radius:8px; overflow:hidden; }
+    .bookbar > i { position:absolute; left:0; top:0; bottom:0; background:linear-gradient(90deg,#1d8f68,var(--accent)); }
+    .bookbar > span { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+      font:10px var(--mono); color:var(--ink); text-shadow:0 0 3px #000; }
+    /* goal reached -> retired strategy */
+    .badge.GOAL { color:#f4c14e; background:rgba(244,193,78,.12); border-color:#7a5f1f; }
+    .badge.GOAL .d { background:#f4c14e; }
+    .bookbar.done > i { background:linear-gradient(90deg,#b8860b,#f4c14e); }
+    .card.retired { border-color:#7a5f1f; box-shadow:0 0 0 1px rgba(244,193,78,.15); }
+    /* out of money -> busted strategy */
+    .badge.BUST { color:var(--bad); background:rgba(242,102,110,.1); border-color:#5a2b30; }
+    .badge.BUST .d { background:var(--bad); }
+    .bookbar.bust > i { background:linear-gradient(90deg,#5a2b30,var(--bad)); }
+    .card.busted { border-color:#5a2b30; box-shadow:0 0 0 1px rgba(242,102,110,.12); opacity:.9; }
   </style>
 </head>
 <body>
-  <header>
-    <h1>▮ AI-TRADER</h1>
-    <span class="pill" id="live"></span>
-    <span class="pill" id="gate"></span>
-    <span class="pill" id="risk"></span>
-    <span class="pill" id="apicalls"></span>
-    <span class="muted" id="clock"></span>
-  </header>
-  <main>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <span class="glyph">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#5ff0b6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 4 6-8"/><path d="M17 7h4v4"/></svg>
+        </span>
+        <div>
+          <h1>AI-Trader</h1>
+          <div class="sub">Solana paper-trading competition</div>
+        </div>
+      </div>
+      <div class="spacer"></div>
+      <span class="pill" id="mode">paper</span>
+      <span class="clock" id="clock"></span>
+    </header>
+
+    <div class="meta">
+      <span class="chip" id="c-gate"></span>
+      <span class="chip" id="c-risk"></span>
+      <span class="chip" id="c-api"></span>
+    </div>
+
+    <!-- control -->
     <div class="panel">
-      <h2>Expectancy Leaderboard — net of all modeled costs</h2>
-      <table id="lb">
-        <thead><tr>
-          <th>config</th><th>status</th><th>trades</th><th>win%</th>
-          <th>expectancy $</th><th>avg win</th><th>avg loss</th>
-          <th>profit factor</th><th>max DD $</th><th>median hold</th>
-        </tr></thead>
-        <tbody><tr><td class="empty" colspan="10">no data yet — run paper mode</td></tr></tbody>
-      </table>
+      <div class="h"><h2>Bots</h2><span class="grow"></span>
+        <span class="botstat"><span class="dot" id="botdot"></span><span id="botstate">stopped</span></span>
+      </div>
+      <div class="controls">
+        <button class="primary" id="btn-start" onclick="startBots()">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg> Start Bots</button>
+        <button id="btn-stop" onclick="stopBots()">
+          <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg> Stop Bots</button>
+        <button onclick="openTape()" title="All open + recent closed trades across every strategy, live">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l3-3 3 3 5-6"/></svg> Live Trades</button>
+        <button onclick="window.open('/docs','aitrader_docs')" title="Project docs — how it works, config, changelog, troubleshooting">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h8l6 6v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h5"/></svg> Docs</button>
+        <button onclick="window.open('/runs','aitrader_runs','width=900,height=760')" title="Run history — every archived run and its results">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><path d="M12 7v5l4 2"/></svg> Runs</button>
+        <button onclick="resetBook()" title="Archive the current run (kept in history) and start a fresh $100 run">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg> New Run</button>
+        <span class="grow"></span>
+        <button class="danger" onclick="stopServer()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v8"/><path d="M6.5 7a8 8 0 1 0 11 0"/></svg> Stop Server</button>
+      </div>
     </div>
-    <div class="panel" id="detail" style="display:none">
-      <h2 id="detail-title">Trades</h2>
-      <table>
-        <thead><tr><th>exit ts</th><th>reason</th><th>size $</th><th>fill</th>
-          <th>exit</th><th>fees $</th><th>net $</th><th>gross $</th><th>hold s</th></tr></thead>
-        <tbody id="detail-body"></tbody>
-      </table>
+
+    <!-- equity -->
+    <div class="panel">
+      <div class="h"><h2>Equity</h2><span class="grow"></span><span class="muted" id="eq-trades" style="font:12px var(--mono)"></span></div>
+      <div class="equity">
+        <div>
+          <div class="eq-num" id="eq-now">$100.00</div>
+          <div class="eq-sub">of <span id="eq-goal">$1,000</span> goal &nbsp;·&nbsp; start <span id="eq-start">$100</span></div>
+          <div class="eq-delta" id="eq-delta"></div>
+          <div class="goalbar"><i id="eq-fill" style="width:10%"></i></div>
+        </div>
+        <div class="eq-chart" id="eq-chart"></div>
+      </div>
     </div>
-  </main>
+
+    <!-- strategy competition: each strategy runs (and displays) its own board -->
+    <div class="panel">
+      <div class="h"><h2>Strategy Competition</h2><span class="grow"></span>
+        <span class="muted" style="font:11px var(--mono)">each strategy runs its own paper book — click the icon to pop one out into its own window</span></div>
+      <div class="grid" id="grid"><div class="empty">Loading strategies...</div></div>
+    </div>
+  </div>
+
   <script>
-    const fmt = (v, d=4) => v === null || v === undefined ? "∞" : Number(v).toFixed(d);
-    const cls = v => v > 0 ? "pos" : v < 0 ? "neg" : "muted";
-    const hold = s => !s ? "-" : s >= 3600 ? (s/3600).toFixed(1)+"h"
-                       : s >= 60 ? (s/60).toFixed(1)+"m" : s.toFixed(0)+"s";
+    const $ = id => document.getElementById(id);
+    const money = (v,d=2) => "$" + Number(v).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+    const fmt = (v,d=4) => v===null||v===undefined ? "∞" : Number(v).toFixed(d);
+    const cls = v => v>0 ? "pos" : v<0 ? "neg" : "muted";
+    const hold = s => !s ? "-" : s>=3600 ? (s/3600).toFixed(1)+"h" : s>=60 ? (s/60).toFixed(0)+"m" : s.toFixed(0)+"s";
+    const post = async u => (await fetch(u,{method:"POST"})).json();
 
-    async function load() {
-      const st = await (await fetch("/api/status")).json();
-      const live = document.getElementById("live");
-      live.textContent = "LIVE: " + (st.live ? "ON" : "off");
-      live.className = "pill " + (st.live ? "live-on" : "live-off");
-      document.getElementById("gate").textContent =
-        `gate: N>=${st.gate.min_sample}, E>$${st.gate.min_expectancy_usd}`;
-      document.getElementById("risk").textContent =
-        `risk: ${Math.round(st.risk.max_position_pct*100)}%/pos · ${st.risk.max_concurrent_positions} max · kill ${Math.round(st.risk.daily_loss_kill_pct*100)}%`;
-      const a = st.api_calls || {};
-      document.getElementById("apicalls").textContent =
-        `api: ${a.network||0} net / ${a.cache||0} cache / ${a.fixture||0} fix`;
-      document.getElementById("clock").textContent = new Date().toLocaleTimeString();
-
-      const lb = await (await fetch("/api/leaderboard")).json();
-      const tb = document.querySelector("#lb tbody");
-      if (!lb.length) { tb.innerHTML = '<tr><td class="empty" colspan="10">no data yet — run paper mode</td></tr>'; return; }
-      tb.innerHTML = lb.map(r => `
-        <tr onclick="detail('${r.config_name}')">
-          <td>${r.config_name}</td>
-          <td class="status ${r.status}">${r.status}</td>
-          <td>${r.trade_count}</td>
-          <td>${(r.win_rate*100).toFixed(0)}</td>
-          <td class="${cls(r.expectancy_usd)}">${fmt(r.expectancy_usd)}</td>
-          <td class="pos">${fmt(r.avg_win_usd)}</td>
-          <td class="neg">${fmt(r.avg_loss_usd)}</td>
-          <td>${fmt(r.profit_factor,2)}</td>
-          <td class="neg">${fmt(r.max_drawdown_usd,2)}</td>
-          <td>${hold(r.median_hold_seconds)}</td>
-        </tr>`).join("");
+    function equityCurve(points){
+      const el = $("eq-chart");
+      const pts = (points||[]).map(p=>p.equity).filter(Number.isFinite);
+      if (pts.length < 2){ el.innerHTML = '<div class="empty">No closed trades yet — the curve draws as the competition trades.</div>'; return; }
+      const W=1000,H=200,pad=12, min=Math.min(...pts), max=Math.max(...pts), span=(max-min)||1;
+      const x=i=>pad+i*(W-2*pad)/(pts.length-1);
+      const y=v=>H-pad-((v-min)/span)*(H-2*pad);
+      const line=pts.map((v,i)=>(i?"L":"M")+x(i).toFixed(1)+" "+y(v).toFixed(1)).join(" ");
+      const area=line+` L ${x(pts.length-1).toFixed(1)} ${H-pad} L ${x(0).toFixed(1)} ${H-pad} Z`;
+      const up = pts[pts.length-1] >= pts[0];
+      const c = up ? "var(--accent)" : "var(--neg)";
+      el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="equity curve">
+        <defs><linearGradient id="eg" x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stop-color="${c}" stop-opacity=".22"/><stop offset="1" stop-color="${c}" stop-opacity="0"/>
+        </linearGradient></defs>
+        <path d="${area}" fill="url(#eg)"/>
+        <path d="${line}" fill="none" stroke="${c}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
+        <circle cx="${x(pts.length-1).toFixed(1)}" cy="${y(pts[pts.length-1]).toFixed(1)}" r="4.5" fill="${c}"/>
+      </svg>`;
     }
 
-    async function detail(name) {
-      const rows = await (await fetch("/api/trades/"+name)).json();
-      document.getElementById("detail").style.display = "block";
-      document.getElementById("detail-title").textContent = "Trades — " + name;
-      document.getElementById("detail-body").innerHTML = rows.map(t => `
-        <tr>
-          <td>${new Date(t.exit_ts*1000).toLocaleTimeString()}</td>
-          <td>${t.exit_reason}</td>
-          <td>${fmt(t.size_usd,2)}</td>
-          <td>${fmt(t.fill_price,6)}</td>
-          <td>${fmt(t.exit_price,6)}</td>
-          <td class="neg">${fmt(t.fees_usd,3)}</td>
-          <td class="${cls(t.net_pnl_usd)}">${fmt(t.net_pnl_usd,3)}</td>
-          <td class="muted">${fmt(t.gross_pnl_usd,3)}</td>
-          <td>${hold(t.hold_seconds)}</td>
-        </tr>`).join("");
+    async function load(){
+      let st;
+      try { st = await (await fetch("/api/status")).json(); }
+      catch(e){ return; }
+      const mode = $("mode");
+      mode.textContent = st.live ? "live" : "paper";
+      mode.className = "pill " + (st.live ? "live" : "paper");
+      $("clock").textContent = new Date().toLocaleTimeString();
+      $("c-gate").innerHTML = `gate <b>N&ge;${st.gate.min_sample}</b> · E&gt;<b>$${st.gate.min_expectancy_usd}</b>`;
+      $("c-risk").innerHTML = `risk <b>${Math.round(st.risk.max_position_pct*100)}%</b>/pos · <b>${st.risk.max_concurrent_positions}</b> max · kill <b>${Math.round(st.risk.daily_loss_kill_pct*100)}%</b>`;
+      const a = st.api_calls||{};
+      $("c-api").innerHTML = `api <b>${a["gmgn-cli"]||a.network||0}</b> gmgn · <b>${a.dexscreener||0}</b> dex`;
+
+      const b = st.bots||{};
+      $("botdot").className = "dot" + (b.running ? " on" : "");
+      const lc = b.last_cycle;
+      const lct = lc ? ` · ${lc.candidates||0} candidates -> ${lc.opened} open / ${lc.closed} closed / ${lc.open_now} live` : "";
+      $("botstate").innerHTML = (b.running
+        ? `<span style="color:var(--accent)">RUNNING</span> · ${b.cycles} cycles · ${(b.strategies||[]).length} strategies${lct}`
+        : "stopped") + (b.error ? ` · <span class="neg">${b.error}</span>` : "");
+      $("btn-start").disabled = !!b.running;
+      $("btn-stop").disabled = !b.running;
+
+      const eq = await (await fetch("/api/equity")).json();
+      $("eq-now").textContent = money(eq.current);
+      $("eq-goal").textContent = money(eq.goal,0);
+      $("eq-start").textContent = money(eq.start,0);
+      const d = eq.current - eq.start, dp = eq.start ? d/eq.start*100 : 0;
+      $("eq-delta").innerHTML = `<span class="${cls(d)}">${d>=0?"+":""}${money(d)} (${d>=0?"+":""}${dp.toFixed(1)}%)</span> since start`;
+      $("eq-fill").style.width = Math.max(2, Math.min(100, eq.current/eq.goal*100)) + "%";
+      $("eq-trades").textContent = `${eq.trades} closed trades · ${eq.books||1} books x $${eq.per_book_start||100}`;
+      equityCurve(eq.points);
+
+      await renderStrategies();
+    }
+
+    async function renderStrategies(){
+      let list;
+      try { list = await (await fetch("/api/strategies")).json(); } catch(e){ return; }
+      const g = $("grid");
+      if (!list.length){ g.innerHTML = '<div class="empty">No momentum strategies loaded.</div>'; return; }
+      g.innerHTML = list.map(card).join("");
+    }
+    const short = a => a ? (a.length>10 ? a.slice(0,4)+".."+a.slice(-4) : a) : "?";
+    function card(s){
+      const win = s.win_rate==null ? "-" : (s.win_rate*100).toFixed(0)+"%";
+      const exp = s.expectancy_usd==null ? "-" : fmt(s.expectancy_usd,3);
+      const net = (s.net_pnl_usd>=0?"+":"")+fmt(s.net_pnl_usd,2);
+      const opens = (s.open_positions||[]).map(p=>`
+        <div class="trow"><span class="tag">OPEN</span><span class="tsym">${short(p.address)}</span>
+          <span class="grow"></span><span class="muted">$${Number(p.size_usd||0).toFixed(0)} @ ${fmt(p.entry_price,6)}</span></div>`).join("");
+      const recent = (s.recent_trades||[]).map(t=>`
+        <div class="trow"><span class="treason">${t.exit_reason}</span><span class="tsym">${short(t.address)}</span>
+          <span class="grow"></span><span class="${cls(t.net_pnl_usd)}">${t.net_pnl_usd>=0?"+":""}${fmt(t.net_pnl_usd,2)}</span></div>`).join("");
+      const trades = (opens+recent) || '<div class="empty" style="padding:6px 0">no trades yet</div>';
+      const goalUsd = s.goal_usd || 1000;
+      const pct = s.at_goal ? 100 : s.busted ? 100 : Math.max(1, Math.min(100, s.pct_to_goal||10));
+      const dotTitle = s.at_goal ? 'retired — goal reached' : s.busted ? 'retired — out of money' : (s.running ? 'running' : 'idle');
+      const badge = s.at_goal ? '<span class="badge GOAL"><span class="d"></span>GOAL</span>'
+                  : s.busted ? '<span class="badge BUST"><span class="d"></span>BUST</span>'
+                  : `<span class="badge ${s.status}"><span class="d"></span>${s.status}</span>`;
+      return `<div class="card${s.at_goal?' retired':''}${s.busted?' busted':''}">
+        <div class="card-h">
+          <span class="cfg">${s.name}</span>
+          ${badge}
+          <span class="dot ${s.running&&!s.at_goal&&!s.busted?'on':''}" title="${dotTitle}"></span>
+          <span class="grow"></span>
+          <button class="icon" title="Open ${s.name} in its own window" onclick="window.open('/s/${s.name}','${s.name}','width=760,height=900')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M11 13L20 4"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+          </button>
+        </div>
+        <div class="thesis">${s.description||""}</div>
+        <div class="rules">${(s.rules||[]).map(r=>`<span class="rule">${r}</span>`).join("")}</div>
+        <div class="statrow">
+          <div class="stat"><b>${s.trade_count}</b><span>trades</span></div>
+          <div class="stat"><b>${win}</b><span>win</span></div>
+          <div class="stat"><b class="${cls(s.expectancy_usd)}">${exp}</b><span>exp$</span></div>
+          <div class="stat"><b class="${cls(s.net_pnl_usd)}">${net}</b><span>net$</span></div>
+          <div class="stat"><b>${s.open_count}</b><span>open</span></div>
+        </div>
+        <div class="bookbar${s.at_goal?' done':''}${s.busted?' bust':''}" title="own $${(s.book_start||100).toFixed(0)} book: $${(s.book_equity||100).toFixed(2)} of $${goalUsd.toFixed(0)}${s.at_goal?' — GOAL REACHED, retired':s.busted?' — OUT OF MONEY, stopped':''}">
+          <i style="width:${pct}%"></i>
+          <span>${s.at_goal?'GOAL — retired · ':s.busted?'BUST — out of money · ':''}book $${(s.book_equity||100).toFixed(0)} / $${goalUsd.toFixed(0)}</span>
+        </div>
+        <div class="trades">${trades}</div>
+      </div>`;
+    }
+
+    function openTape(){ window.open("/tape","aitrader_tape","width=1040,height=880"); }
+    async function startBots(){ await post("/api/bots/start"); load(); }
+    async function stopBots(){ await post("/api/bots/stop"); load(); }
+    async function resetBook(){
+      if(!confirm("Start a NEW run? The current run is ARCHIVED (kept in Run history — nothing is deleted) and a fresh $100 run begins. Bots will stop.")) return;
+      const r = await post("/api/reset");
+      alert("Run #" + (r.archived_run_id ?? "?") + " archived (" + (r.trades_archived ?? 0) + " trades kept in history). New run #" + (r.new_run_id ?? "?") + " started at $100.");
+      load();
+    }
+    async function stopServer(){
+      if(!confirm("Stop the server? The dashboard will go offline until you relaunch it.")) return;
+      $("botstate").textContent = "server stopping...";
+      try { await post("/api/server/stop"); } catch(e){}
     }
 
     load();
