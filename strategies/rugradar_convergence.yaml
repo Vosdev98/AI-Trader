@@ -1,0 +1,28 @@
+# Strategy = data. Percentages are FRACTIONS (0.25 == 25%).
+name: rugradar_convergence
+description: >
+  LIVE paper-trade of Rug Radar's curated-wallet convergence. Each convergence
+  event from Supabase (>= min_wallets tracked bank wallets buying a token) is an
+  entry; MC-banded to the $50-150k sweet spot where the edge concentrates. Laddered
+  take-profit, mandatory hard stop, time exit. Security/liquidity are pre-gated by
+  Rug Radar's convergence engine, so the filters block is intentionally empty.
+  Goal: prove (or disprove) the convergence edge net of real costs before capital.
+
+filters: {}
+
+entry:
+  trigger: rugradar_convergence
+  min_wallets: 2
+  min_market_cap_usd: 50000
+  max_market_cap_usd: 150000
+
+exit:
+  take_profit_ladder:
+    - { gain_pct: 0.50, sell_pct: 0.50 }   # +50% -> sell half (recover stake fast)
+    - { gain_pct: 1.50, sell_pct: 0.50 }   # +150% -> sell the rest
+  stop_loss_pct: 0.35                        # mandatory hard stop
+  time_exit_minutes: 360                     # most $50-150k coins resolve well inside 6h
+  smart_money_exit: false                    # bank-sell exit needs a sell feed — later stage
+
+position:
+  size_pct: 0.10

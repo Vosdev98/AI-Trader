@@ -1,0 +1,26 @@
+name: scalp_momentum
+description: >
+  SCALP (high risk): grab quick +15-25% pops on any active mover and cut fast. Tight
+  stop, tiny hold, partial-heavy take-profit, several concurrent positions. High
+  turnover — tests whether fast in/out on momentum beats patient selection.
+
+filters:
+  not_honeypot: true
+  max_bundler_pct: 0.35        # loose — scalps don't wait for a perfect book
+
+entry:
+  trigger: momentum
+  source: trending
+  min_price_change_5m: 0.03    # any coin still moving
+
+exit:
+  take_profit_ladder:
+    - { gain_pct: 0.15, sell_pct: 0.60 }   # +15% -> bank 60%
+    - { gain_pct: 0.40, sell_pct: 0.40 }   # +40% -> bank the rest
+  stop_loss_pct: 0.15
+  trailing_stop_pct: 0.12                    # tight trail — scalps don't give back
+  time_exit_minutes: 30                      # in and out
+
+position:
+  size_pct: 0.20               # 20% of its own $100 book per scalp
+  max_concurrent: 4            # up to 4 at once (~80% deployed)

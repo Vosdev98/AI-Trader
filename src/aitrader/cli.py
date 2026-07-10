@@ -121,8 +121,103 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     from .web.app import create_app
 
     cfg = get_config()
+    host = args.host or cfg.web.host
+    port = args.port or cfg.web.port
     app = create_app(cfg)
-    uvicorn.run(app, host=args.host or cfg.web.host, port=args.port or cfg.web.port)
+    # Build the server explicitly so the dashboard's "Stop Server" button can ask it
+    # to exit gracefully (uvicorn stops after the in-flight request). Bots do NOT
+    # start here — the dashboard starts them on demand via "Start Bots".
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="info"))
+    app.state.request_shutdown = lambda: setattr(server, "should_exit", True)
+
+    # 0.0.0.0 isn't browsable - send the browser to localhost.
+    url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '') else host}:{port}"
+    # ASCII only: the Windows console is cp1252 and crashes on fancy glyphs.
+    print("")
+    print(f"  AI-Trader dashboard -> {url}")
+    print("  Bots start idle. Open the page and click Start Bots. Ctrl+C to quit.")
+    print("")
+    if not args.no_browser:
+        import threading
+        import time as _t
+        import webbrowser
+
+        def _open() -> None:
+            _t.sleep(1.5)  # let uvicorn bind before we open the tab
+            try:
+                webbrowser.open(url)
+            except Exception:  # noqa: BLE001 - a headless box just won't open a tab
+                pass
+        threading.Thread(target=_open, daemon=True).start()
+    try:
+        server.run()
+    except OSError as exc:  # e.g. port already in use — make it visible, not a silent flash
+        print(f"\n  Could not start the server on {url}: {exc}")
+        print(f"  Another program may be using port {port}. Try:  aitrader serve --port 8123\n")
+        return 1
+    return 0
+
+
+def _cmd_live(args: argparse.Namespace) -> int:
+    import asyncio as _asyncio
+
+    from .db.store import Store
+    from .expectancy.service import refresh_all
+    from .gmgn.cli_client import GmgnCliClient
+    from .gmgn.client import GmgnClient
+    from .ingest.rugradar import RugRadarBridge
+    from .paper.costs import CostModel
+    from .paper.live_runner import LivePaperRunner
+    from .strategy.config import load_strategies
+
+    cfg = get_config()
+    sec = get_secrets()
+    if not (sec.supabase_url and sec.supabase_key):
+        print("SUPABASE_URL and SUPABASE_KEY required for live convergence paper-trading.", file=sys.stderr)
+        return 2
+    name = args.config or "rugradar_convergence"
+    strat = next((s for s in load_strategies() if s.name == name), None)
+    if strat is None:
+        print(f"No strategy named {name!r}", file=sys.stderr)
+        return 2
+
+    store = Store.open(cfg.db_path())
+    # Live GMGN data goes through the gmgn-cli bridge (official OpenAPI; the bot's own httpx
+    # path is Cloudflare-blocked). Gate it behind --use-api so a default run never shells out;
+    # without it we replay fixtures (positions open from the alert price but can't settle live).
+    use_api = bool(args.use_api)
+    if not use_api:
+        print("GMGN data disabled (replay/fixtures): positions open from the alert price but "
+              "settle only against recorded fixtures. Pass --use-api to settle live via the "
+              "gmgn-cli bridge (uses the gmgn-cli's own key/config).", file=sys.stderr)
+
+    def _print(summary: object) -> None:
+        print(f"[{strat.name}] opened={summary.opened} settled={summary.settled} "
+              f"skipped={summary.skipped} open_now={summary.open_now}"
+              + (f" errors={summary.errors[:2]}" if summary.errors else ""))
+
+    def _make_client():
+        if use_api:
+            return GmgnCliClient(cfg, call_logger=store.log_api_call)
+        return GmgnClient(cfg, api_key=sec.gmgn_api_key, mode="replay", call_logger=store.log_api_call)
+
+    async def run() -> None:
+        async with _make_client() as client:
+            sol_usd = await client.sol_price_usd()
+            cost = CostModel.from_config(cfg.costs, sol_usd)
+            bridge = RugRadarBridge(sec.supabase_url, sec.supabase_key)
+            runner = LivePaperRunner(store, cfg, strat, cost, client, bridge)
+            try:
+                if args.once:
+                    _print(await runner.cycle())
+                else:
+                    await runner.run(max_cycles=args.max_cycles, on_summary=_print)
+            finally:
+                await bridge.aclose()
+        for cfg_name, res in refresh_all(store, cfg.gate).items():
+            print(f"  {cfg_name}: {res.status} — {res.reason}")
+
+    _asyncio.run(run())
     return 0
 
 
@@ -149,7 +244,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve = sub.add_parser("serve", help="Run the dashboard web server")
     p_serve.add_argument("--host", default=None)
     p_serve.add_argument("--port", type=int, default=None)
+    p_serve.add_argument("--no-browser", action="store_true",
+                         help="Don't auto-open the dashboard in a browser")
     p_serve.set_defaults(func=_cmd_serve)
+
+    p_live = sub.add_parser("live", help="Live paper-trade Rug Radar convergence signals (GMGN prices)")
+    p_live.add_argument("--config", default=None, help="Strategy name (default: rugradar_convergence)")
+    p_live.add_argument("--use-api", action="store_true",
+                        help="Fetch live GMGN price/klines via the gmgn-cli bridge; default replays fixtures")
+    p_live.add_argument("--once", action="store_true", help="Run a single cycle and exit")
+    p_live.add_argument("--max-cycles", type=int, default=None, help="Stop after N cycles (default: run forever)")
+    p_live.set_defaults(func=_cmd_live)
 
     return parser
 

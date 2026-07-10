@@ -1,0 +1,30 @@
+name: concentration_contrarian
+description: >
+  Fade the "distributed = healthy" myth. In the data, top-10 >40% won at 23.7% while
+  <10% (bot spray) was the WORST cut at 9.8%. Buy concentrated-but-clean-supply coins
+  (a real holder cohort with conviction), not sprayed ones. Aggressive scale (a
+  concentrated bag can dump), tight trail.
+
+filters:
+  not_honeypot: true
+  require_migrated: true
+  min_top_10_holder_pct: 0.25     # FLOOR — we WANT concentration here
+  max_top_10_holder_pct: 0.65     # but not a single-wallet rug
+  max_bundler_pct: 0.10           # concentration must be organic holders, not bundlers
+
+entry:
+  trigger: momentum
+  source: trending
+  min_market_cap_usd: 50000
+  max_market_cap_usd: 500000
+
+exit:
+  take_profit_ladder:
+    - { gain_pct: 0.30, sell_pct: 0.50 }
+    - { gain_pct: 1.00, sell_pct: 0.30 }
+  stop_loss_pct: 0.30
+  trailing_stop_pct: 0.25
+  time_exit_minutes: 360
+
+position:
+  size_pct: 0.12

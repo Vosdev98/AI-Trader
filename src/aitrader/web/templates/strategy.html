@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>strategy</title>
+  <style>
+    :root {
+      --bg:#0a0e13; --surface:#121821; --surface-2:#0e141c; --track:#0b1119;
+      --border:#1e2733; --border-2:#283443; --ink:#e7edf4; --ink-2:#9aa7b4; --ink-3:#5f6b78;
+      --accent:#34d399; --good:#34d399; --warn:#f2c14e; --bad:#f2666e; --pos:#34d399; --neg:#f2666e;
+      --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+      --ui:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    }
+    * { box-sizing:border-box; } html,body{ margin:0; }
+    body { background:var(--bg); color:var(--ink); font:14px/1.5 var(--ui); padding:20px; }
+    .row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    h1 { font:650 20px var(--ui); margin:0; }
+    .badge { display:inline-flex; align-items:center; gap:6px; font:600 11px var(--ui); padding:3px 9px; border-radius:999px; }
+    .badge .d { width:7px; height:7px; border-radius:50%; }
+    .badge.TRUSTED { color:var(--good); background:rgba(52,211,153,.1); border:1px solid #2b6b52; } .badge.TRUSTED .d{background:var(--good);}
+    .badge.FAILING { color:var(--bad); background:rgba(242,102,110,.1); border:1px solid #5a2b30; } .badge.FAILING .d{background:var(--bad);}
+    .badge.INSUFFICIENT { color:var(--warn); background:rgba(242,193,78,.1); border:1px solid #5c4a20; } .badge.INSUFFICIENT .d{background:var(--warn);}
+    .badge.GOAL { color:#f4c14e; background:rgba(244,193,78,.12); border:1px solid #7a5f1f; } .badge.GOAL .d{background:#f4c14e;}
+    .badge.BUST { color:var(--bad); background:rgba(242,102,110,.1); border:1px solid #5a2b30; } .badge.BUST .d{background:var(--bad);}
+    .dot { width:9px; height:9px; border-radius:50%; background:var(--ink-3); }
+    .dot.on { background:var(--accent); box-shadow:0 0 0 3px rgba(52,211,153,.14); }
+    .thesis { color:var(--ink-2); font:13px/1.6 var(--ui); margin:12px 0; max-width:760px; }
+    .rules { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:16px; }
+    .rule { font:11px var(--mono); color:var(--ink-3); background:var(--surface-2); border:1px solid var(--border); border-radius:5px; padding:3px 8px; }
+    .stats { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:18px; }
+    .stat { background:var(--surface); border:1px solid var(--border); border-radius:9px; padding:10px 14px; min-width:92px; }
+    .stat b { display:block; font:600 18px var(--mono); }
+    .stat span { font:10px var(--ui); color:var(--ink-3); text-transform:uppercase; letter-spacing:.5px; }
+    h2 { font:600 11px var(--ui); letter-spacing:1px; text-transform:uppercase; color:var(--ink-3); margin:18px 0 8px; }
+    table { width:100%; border-collapse:collapse; }
+    th,td { text-align:right; padding:7px 10px; white-space:nowrap; font:12px var(--mono); }
+    th:first-child,td:first-child { text-align:left; }
+    th { color:var(--ink-3); font:600 10px var(--ui); letter-spacing:.5px; text-transform:uppercase; border-bottom:1px solid var(--border-2); }
+    td { border-bottom:1px solid var(--border); }
+    .pos{color:var(--pos);} .neg{color:var(--neg);} .muted{color:var(--ink-3);}
+    .empty { color:var(--ink-3); font:12px var(--mono); padding:10px 0; }
+    .tag { font:600 9px var(--ui); color:var(--accent); border:1px solid #2b6b52; border-radius:4px; padding:1px 5px; }
+  </style>
+</head>
+<body>
+  <div class="row"><h1 id="name">—</h1><span class="badge" id="badge"></span><span class="dot" id="dot" title="run state"></span></div>
+  <div class="thesis" id="thesis"></div>
+  <div class="rules" id="rules"></div>
+  <div class="stats" id="stats"></div>
+
+  <h2>Open positions</h2>
+  <table><thead><tr><th>token</th><th>size $</th><th>entry</th><th>stop</th><th>opened</th></tr></thead>
+    <tbody id="opens"><tr><td class="empty" colspan="5">none</td></tr></tbody></table>
+
+  <h2>Closed trades</h2>
+  <table><thead><tr><th>exit</th><th>reason</th><th>size $</th><th>fill</th><th>exit</th><th>fees $</th><th>net $</th><th>gross $</th><th>hold</th></tr></thead>
+    <tbody id="closed"><tr><td class="empty" colspan="9">no closed trades yet</td></tr></tbody></table>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const fmt = (v,d=4) => v===null||v===undefined ? "∞" : Number(v).toFixed(d);
+    const cls = v => v>0?"pos":v<0?"neg":"muted";
+    const hold = s => !s ? "-" : s>=3600 ? (s/3600).toFixed(1)+"h" : s>=60 ? (s/60).toFixed(0)+"m" : (s||0).toFixed(0)+"s";
+    const short = a => a ? (a.length>12 ? a.slice(0,5)+".."+a.slice(-5) : a) : "?";
+    const name = decodeURIComponent(location.pathname.split("/").pop());
+    document.title = name + " — AI-Trader";
+
+    async function load(){
+      let s;
+      try { s = await (await fetch("/api/strategy/"+encodeURIComponent(name))).json(); } catch(e){ return; }
+      if (s.error){ $("name").textContent = s.error; return; }
+      $("name").textContent = s.name;
+      const goalUsd = s.goal_usd || 1000;
+      if (s.at_goal){ $("badge").className = "badge GOAL"; $("badge").innerHTML = '<span class="d"></span>GOAL REACHED — retired'; }
+      else if (s.busted){ $("badge").className = "badge BUST"; $("badge").innerHTML = '<span class="d"></span>BUST — out of money'; }
+      else { $("badge").className = "badge " + s.status; $("badge").innerHTML = '<span class="d"></span>'+s.status; }
+      $("dot").className = "dot " + (s.running&&!s.at_goal&&!s.busted?"on":""); $("dot").title = s.at_goal?"retired — goal reached":s.busted?"retired — out of money":(s.running?"running":"idle");
+      $("thesis").textContent = s.description || "";
+      $("rules").innerHTML = (s.rules||[]).map(r=>`<span class="rule">${r}</span>`).join("");
+      const net = (s.net_pnl_usd>=0?"+":"")+fmt(s.net_pnl_usd,2);
+      $("stats").innerHTML = [
+        [`book $ / ${goalUsd.toFixed(0)}`, `<span class="${cls(s.net_pnl_usd)}">$${(s.book_equity!=null?s.book_equity:100).toFixed(2)}</span>`],
+        ["trades", s.trade_count],
+        ["win %", s.win_rate==null?"-":(s.win_rate*100).toFixed(0)+"%"],
+        ["expectancy $", `<span class="${cls(s.expectancy_usd)}">${s.expectancy_usd==null?"-":fmt(s.expectancy_usd,3)}</span>`],
+        ["net $", `<span class="${cls(s.net_pnl_usd)}">${net}</span>`],
+        ["profit factor", fmt(s.profit_factor,2)],
+        ["max DD $", fmt(s.max_drawdown_usd,2)],
+        ["open now", s.open_count],
+      ].map(([k,v])=>`<div class="stat"><b>${v}</b><span>${k}</span></div>`).join("");
+
+      const op = s.open_positions||[];
+      $("opens").innerHTML = op.length ? op.map(p=>`<tr><td>${short(p.address)}</td>
+        <td>${fmt(p.size_usd,2)}</td><td>${fmt(p.entry_price,6)}</td><td>${fmt(p.stop_price,6)}</td>
+        <td class="muted">${p.entry_ts?new Date(p.entry_ts*1000).toLocaleTimeString():"-"}</td></tr>`).join("")
+        : '<tr><td class="empty" colspan="5">none</td></tr>';
+
+      const ct = s.closed_trades||[];
+      $("closed").innerHTML = ct.length ? ct.map(t=>`<tr>
+        <td>${t.exit_ts?new Date(t.exit_ts*1000).toLocaleTimeString():"-"}</td><td>${t.exit_reason}</td>
+        <td>${fmt(t.size_usd,2)}</td><td>${fmt(t.fill_price,6)}</td><td>${fmt(t.exit_price,6)}</td>
+        <td class="neg">${fmt(t.fees_usd,3)}</td><td class="${cls(t.net_pnl_usd)}">${fmt(t.net_pnl_usd,3)}</td>
+        <td class="muted">${fmt(t.gross_pnl_usd,3)}</td><td class="muted">${hold(t.hold_seconds)}</td></tr>`).join("")
+        : '<tr><td class="empty" colspan="9">no closed trades yet</td></tr>';
+    }
+    load();
+    setInterval(load, 4000);
+  </script>
+</body>
+</html>

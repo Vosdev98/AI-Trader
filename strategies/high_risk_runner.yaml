@@ -1,0 +1,26 @@
+name: high_risk_runner
+description: >
+  HIGH RISK: swing for the fences. Big size, wide stop, long leash — chase +100-300%
+  runners and let a trailing slice ride. Few concurrent, highest variance book. Tests
+  whether letting winners run beats scalping them.
+
+filters:
+  not_honeypot: true
+  max_bundler_pct: 0.40
+
+entry:
+  trigger: momentum
+  source: trending
+  min_price_change_5m: 0.10    # only real movers
+
+exit:
+  take_profit_ladder:
+    - { gain_pct: 1.00, sell_pct: 0.30 }   # +100% -> bank 30%
+    - { gain_pct: 3.00, sell_pct: 0.30 }   # +300% -> bank 30%
+  stop_loss_pct: 0.45                        # wide — give it room
+  trailing_stop_pct: 0.35                    # let the last 40% run
+  time_exit_minutes: 480
+
+position:
+  size_pct: 0.40               # 40% of its own $100 book per shot
+  max_concurrent: 2            # concentrated, high-conviction

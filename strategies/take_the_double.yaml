@@ -1,0 +1,29 @@
+# Strategy = data. Percentages are FRACTIONS. sell_pct is a fraction of ORIGINAL size.
+name: take_the_double
+description: >
+  The simplest exit: take your double and leave. Sell 100% at +100% (2x) — no
+  laddering, no trailing — with just a -40% hard stop. A clean control for exit
+  STYLE: does "just take the 2x" beat scaling out or letting it run? If this wins,
+  the fancy ladders are noise.
+
+filters:
+  not_honeypot: true
+  require_migrated: true
+  max_bundler_pct: 0.30
+
+entry:
+  trigger: momentum
+  source: trending
+  min_price_change_5m: 0.08
+  min_market_cap_usd: 20000
+  max_market_cap_usd: 300000
+
+exit:
+  take_profit_ladder:
+    - { gain_pct: 1.00, sell_pct: 1.00 }   # +100% (2x) -> sell EVERYTHING
+  stop_loss_pct: 0.40             # -40% hard stop, no trailing
+  time_exit_minutes: 720
+
+position:
+  size_pct: 0.15
+  max_concurrent: 4

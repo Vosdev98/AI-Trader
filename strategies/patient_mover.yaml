@@ -1,0 +1,28 @@
+name: patient_mover
+description: >
+  Don't chase the freshest. age <2h won at only 13.1% (below baseline); age 2-24h at
+  21.4%. Enter coins that have PROVEN they can sustain a few hours, still moving.
+
+filters:
+  not_honeypot: true
+  require_migrated: true
+  max_bundler_pct: 0.20
+  min_age_hours: 2
+  max_age_hours: 24
+
+entry:
+  trigger: momentum
+  source: trending
+  min_market_cap_usd: 50000
+  min_price_change_5m: 0.03        # still moving, not dead
+
+exit:
+  take_profit_ladder:
+    - { gain_pct: 0.50, sell_pct: 0.40 }
+    - { gain_pct: 1.50, sell_pct: 0.30 }
+  stop_loss_pct: 0.30
+  trailing_stop_pct: 0.30
+  time_exit_minutes: 720
+
+position:
+  size_pct: 0.12

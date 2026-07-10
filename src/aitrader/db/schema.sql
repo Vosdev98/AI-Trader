@@ -64,19 +64,31 @@ CREATE TABLE IF NOT EXISTS klines (
     PRIMARY KEY (address, time)
 );
 
--- Paper (and later live) trades.
+-- A run = one competition session. Archived (never deleted) when the book is cleared.
+CREATE TABLE IF NOT EXISTS runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    label       TEXT,
+    started_at  REAL NOT NULL,
+    ended_at    REAL,
+    status      TEXT NOT NULL DEFAULT 'active'    -- 'active' | 'archived'
+);
+
+-- Paper (and later live) trades. Every trade belongs to a run (run_id); the active run's
+-- trades are the live competition, archived runs are kept for history.
 CREATE TABLE IF NOT EXISTS trades (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id         INTEGER NOT NULL DEFAULT 1,       -- FK-ish to runs.id (first run is id 1)
     config_name    TEXT NOT NULL,
     address        TEXT NOT NULL,
     mode           TEXT NOT NULL DEFAULT 'paper',   -- 'paper' | 'live'
-    status         TEXT NOT NULL DEFAULT 'open',     -- 'open' | 'closed'
+    status         TEXT NOT NULL DEFAULT 'open',     -- 'open' | 'closed' | 'abandoned' (no forward data)
     signal_ts      REAL,
     entry_ts       REAL,
     entry_price    REAL,
     fill_price     REAL,                              -- after latency+slippage
     size_usd       REAL,
     stop_price     REAL,
+    liquidity_usd  REAL,                              -- entry-time pool liquidity (for slippage at settle)
     exit_ts        REAL,
     exit_price     REAL,
     exit_reason    TEXT,                              -- tp/stop/time/sm_exit
@@ -89,6 +101,8 @@ CREATE TABLE IF NOT EXISTS trades (
     actual_fill_price    REAL
 );
 CREATE INDEX IF NOT EXISTS idx_trades_config ON trades(config_name, status);
+-- NOTE: the idx_trades_run(run_id, status) index is created in Store._apply_schema AFTER the
+-- run_id column migration — an old DB won't have run_id yet when this script first runs.
 
 -- Per-config expectancy (recomputed by the expectancy tracker).
 CREATE TABLE IF NOT EXISTS expectancy (
@@ -103,6 +117,12 @@ CREATE TABLE IF NOT EXISTS expectancy (
     median_hold_seconds REAL,
     status             TEXT,        -- 'INSUFFICIENT' | 'TRUSTED' | 'FAILING'
     updated_ts         REAL NOT NULL
+);
+
+-- Small key/value store (e.g. the live runner's per-config signal cursor).
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT
 );
 
 -- Audit log of EVERY GMGN API call for cost/rate accounting. No secrets stored.

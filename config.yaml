@@ -25,7 +25,8 @@ gmgn:
 # Realistic paper-trading cost model. Do NOT make these optimistic.
 costs:
   gmgn_fee_pct_per_side: 0.01      # 1% per side => 2% round trip
-  priority_fee_sol: 0.006          # default priority fee per tx (SOL)
+  priority_fee_sol: 0.0001         # DJ's manual setting — low fee that still lands (SOL, per tx)
+  jito_tip_sol: 0.0001             # DJ's manual Jito tip — same low setting (SOL, per tx)
   # Slippage scales with position size relative to pool liquidity:
   #   slippage_pct = min(slippage_cap_pct, slippage_k * position_usd / liquidity_usd)
   slippage_k: 0.5
@@ -42,7 +43,10 @@ sol:
 # Capital + risk. Risk limits are HARDCODED in risk/manager.py; values here may
 # only make them STRICTER, never looser.
 capital:
-  ceiling_usd: 50.0
+  ceiling_usd: 100.0               # paper competition bankroll — each strategy starts here
+  target_usd: 1000.0               # goal: grow the $100 book to this; a strategy turns OFF once it reaches it
+  bust_floor_usd: 5.0              # out of money: a strategy turns OFF once its book falls to/below this (~95% wiped)
+  min_trade_usd: 1.0               # cash-constrained sizing: skip positions smaller than this (dust / out of deployable cash)
 risk:
   max_position_pct: 0.10           # 10% of current capital per position
   max_concurrent_positions: 3
@@ -61,6 +65,29 @@ polling:
   new_tokens_seconds: 30
   signals_seconds: 15
   forward_track_seconds: 30
+  mark_seconds: 6          # fast: mark & exit open positions every 6s (DexScreener, batched -> cheap)
+  discover_seconds: 45     # slow: discover new entries every 45s (GMGN ~1 req/s per IP)
+  # GMGN price fallback for fresh pump.fun migrations DexScreener hasn't indexed yet.
+  # Non-blocking background sweep: gmgn_mark_batch token-info fetches every gmgn_mark_seconds
+  # (sequential -> no burst, safe under the ~1 req/s per-IP cap). Cached prices exit-check
+  # those positions on the fast loop and are trusted for gmgn_mark_ttl_seconds.
+  gmgn_mark_seconds: 10
+  gmgn_mark_batch: 4
+  gmgn_mark_ttl_seconds: 150
+  # Ignore a mark > this multiple of entry — a glitched/wrong-pair feed price (e.g. $32 on a
+  # coin bought at $0.004) would fake a huge gain or a bogus take-profit. DOWN never clamped.
+  mark_sanity_max_mult: 100.0
+
+# What the momentum competition discovers each cycle. Widen = more trending order-bys
+# (each a different ranking of the SAME universe -> a wider union), all pump.fun only.
+discovery:
+  pumpfun_only: true                 # ONLY pump.fun tokens (mint suffix 'pump' + launchpad check); excludes bonk
+  trending_interval: "5m"
+  trending_limit: 100
+  # Each order-by = 1 GMGN call. 5 here => ~5 sequential calls/discover-cycle (every 45s),
+  # comfortably under the ~1 req/s per-IP ceiling. Add/remove to widen or narrow.
+  trending_order_bys: [swaps, volume, change5m, marketcap, smart_degen_count]
+  trenches_categories: [completed]   # just-migrated (DEX-listed so DexScreener can mark)
 
 storage:
   db_path: "data/aitrader.db"
@@ -68,3 +95,28 @@ storage:
 web:
   host: "127.0.0.1"
   port: 8000
+
+# Live signal feed from the Rug Radar bot (read-only, via Supabase convergence_events).
+# Powers `aitrader live` + the rugradar_convergence strategy. Uses GMGN for prices
+# (no Solana Tracker), so it is unaffected by the ST monthly cap.
+rugradar:
+  enabled: true
+  poll_seconds: 30
+  lookback_hours: 6
+  settle_after_minutes: 360
+  kline_interval: "1m"
+  kline_limit: 1000
+
+# Live GMGN data (price + klines) is fetched through the official `gmgn-cli` (Node) tool,
+# which reaches openapi.gmgn.ai with proper auth and passes Cloudflare — the bot's own httpx
+# path hits the unofficial frontend and is blocked. `aitrader live --use-api` uses this bridge.
+# `command` is the argv prefix to invoke the CLI; the CLI reads its OWN key from
+# ~/.config/gmgn/.env (the bot needs no GMGN key). Override if you don't want npx to fetch the
+# published package, e.g. ["gmgn-cli"] (global install) or ["node", "/path/to/dist/index.js"].
+gmgn_cli:
+  # Global install (npm i -g gmgn-cli). Prefer the global binary over `npx gmgn-cli`:
+  # npx downloads the package at runtime next to live credentials (the gmgn-skills repo
+  # forbids npx for that reason), and pins whatever version is installed instead of
+  # silently fetching latest. Resolved to gmgn-cli.cmd on Windows via shutil.which.
+  command: ["gmgn-cli"]
+  timeout_seconds: 60.0

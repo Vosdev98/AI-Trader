@@ -42,10 +42,90 @@ class Store:
 
     def _apply_schema(self) -> None:
         self.conn.executescript(SCHEMA_PATH.read_text())
+        # Idempotent migration: add columns introduced after a DB was first created
+        # (CREATE TABLE IF NOT EXISTS won't add a column to an existing table).
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(trades)").fetchall()}
+        if "liquidity_usd" not in cols:
+            self.conn.execute("ALTER TABLE trades ADD COLUMN liquidity_usd REAL")
+        if "run_id" not in cols:
+            # Existing trades belong to the first run (id 1) — the DEFAULT backfills them.
+            self.conn.execute("ALTER TABLE trades ADD COLUMN run_id INTEGER NOT NULL DEFAULT 1")
+        # Index created here (not in schema.sql) — run_id may not exist when the script first runs.
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_trades_run ON trades(run_id, status)")
         self.conn.commit()
+        # Every trade belongs to a RUN. Adopt the active run (creating run 1 if none exists);
+        # a fresh DB's default run_id (1) then matches it.
+        self._run_id = self._ensure_active_run()
 
     def close(self) -> None:
         self.conn.close()
+
+    # --- runs (a competition session; ARCHIVED, never deleted) ---------------
+    def _ensure_active_run(self) -> int:
+        row = self.conn.execute(
+            "SELECT id FROM runs WHERE status='active' ORDER BY id DESC LIMIT 1").fetchone()
+        if row:
+            return int(row["id"])
+        cur = self.conn.execute(
+            "INSERT INTO runs (label, started_at, status) VALUES (?, ?, 'active')",
+            (None, time.time()))
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def current_run_id(self) -> int:
+        return self._run_id
+
+    def archive_and_new_run(self, label: str | None = None, now: float | None = None) -> dict[str, Any]:
+        """Archive the current run and start a fresh one at $100. The current run's trades are
+        KEPT (tagged with its run_id) — NOTHING is deleted. Only derived/operational caches
+        (expectancy, cursors, api-call audit — all recomputable) are cleared so the new run
+        starts clean. This is what the dashboard's 'New Run' button calls instead of a wipe."""
+        ts = time.time() if now is None else now
+        old = self._run_id
+        archived = int(self.conn.execute(
+            "SELECT COUNT(*) AS n FROM trades WHERE run_id=?", (old,)).fetchone()["n"])
+        self.conn.execute("UPDATE runs SET status='archived', ended_at=? WHERE id=?", (ts, old))
+        cur = self.conn.execute(
+            "INSERT INTO runs (label, started_at, status) VALUES (?, ?, 'active')", (label, ts))
+        self._run_id = int(cur.lastrowid)
+        # Derived/operational only — the run's trades (its results) are preserved.
+        self.conn.execute("DELETE FROM expectancy")
+        self.conn.execute("DELETE FROM api_calls")
+        self.conn.execute("DELETE FROM meta WHERE key LIKE 'cursor%'")
+        self.conn.commit()
+        return {"archived_run_id": old, "new_run_id": self._run_id, "trades_archived": archived}
+
+    def runs(self) -> list[sqlite3.Row]:
+        """All runs, newest first, with rich per-run tracking stats (trade counts, win rate,
+        net/avg/best/worst PnL, $ volume, strategies active)."""
+        return self.conn.execute(
+            """SELECT r.id, r.label, r.started_at, r.ended_at, r.status,
+                      COUNT(t.id) AS trade_count,
+                      SUM(CASE WHEN t.status='closed' THEN 1 ELSE 0 END) AS closed_count,
+                      SUM(CASE WHEN t.status='open' THEN 1 ELSE 0 END) AS open_count,
+                      SUM(CASE WHEN t.status='closed' AND t.net_pnl_usd > 0 THEN 1 ELSE 0 END) AS wins,
+                      SUM(CASE WHEN t.status='closed' AND t.net_pnl_usd <= 0 THEN 1 ELSE 0 END) AS losses,
+                      COALESCE(SUM(CASE WHEN t.status='closed' THEN t.net_pnl_usd END), 0.0) AS net_pnl_usd,
+                      COALESCE(AVG(CASE WHEN t.status='closed' THEN t.net_pnl_usd END), 0.0) AS avg_pnl_usd,
+                      COALESCE(MAX(CASE WHEN t.status='closed' THEN t.net_pnl_usd END), 0.0) AS best_trade_usd,
+                      COALESCE(MIN(CASE WHEN t.status='closed' THEN t.net_pnl_usd END), 0.0) AS worst_trade_usd,
+                      COALESCE(SUM(CASE WHEN t.status='closed' THEN t.fees_usd END), 0.0) AS fees_usd,
+                      COALESCE(SUM(t.size_usd), 0.0) AS volume_usd,
+                      COUNT(DISTINCT t.config_name) AS strategies
+               FROM runs r LEFT JOIN trades t ON t.run_id = r.id
+               GROUP BY r.id ORDER BY r.id DESC"""
+        ).fetchall()
+
+    def run_strategy_breakdown(self, run_id: int) -> list[sqlite3.Row]:
+        """Per-strategy closed-trade summary for a run — a mini leaderboard for history."""
+        return self.conn.execute(
+            """SELECT config_name, COUNT(*) AS trades,
+                      SUM(CASE WHEN net_pnl_usd>0 THEN 1 ELSE 0 END) AS wins,
+                      COALESCE(SUM(net_pnl_usd), 0.0) AS net_pnl_usd
+               FROM trades WHERE run_id=? AND status='closed'
+               GROUP BY config_name ORDER BY net_pnl_usd DESC""",
+            (int(run_id),),
+        ).fetchall()
 
     # --- tokens ---------------------------------------------------------------
 
@@ -151,11 +231,11 @@ class Store:
         """Persist a closed paper/live trade from a TradeResult-like object."""
         cur = self.conn.execute(
             """INSERT INTO trades
-               (config_name, address, mode, status, signal_ts, entry_ts, entry_price,
+               (run_id, config_name, address, mode, status, signal_ts, entry_ts, entry_price,
                 fill_price, size_usd, exit_ts, exit_price, exit_reason,
                 gross_pnl_usd, fees_usd, net_pnl_usd, hold_seconds)
-               VALUES (?, ?, ?, 'closed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (t.config_name, t.address, mode, t.signal_ts, t.fill_ts, t.entry_mid,
+               VALUES (?, ?, ?, ?, 'closed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (self._run_id, t.config_name, t.address, mode, t.signal_ts, t.fill_ts, t.entry_mid,
              t.entry_fill_price, t.size_usd, t.exit_ts,
              t.exits[-1].price if getattr(t, "exits", None) else None,
              t.exit_reason, t.gross_pnl_usd, t.fees_usd, t.net_pnl_usd, t.hold_seconds),
@@ -165,13 +245,226 @@ class Store:
 
     def closed_trades(self, config_name: str) -> list[sqlite3.Row]:
         return self.conn.execute(
-            "SELECT * FROM trades WHERE config_name = ? AND status = 'closed' ORDER BY exit_ts",
-            (config_name,),
+            "SELECT * FROM trades WHERE config_name = ? AND status = 'closed' AND run_id = ? "
+            "ORDER BY exit_ts",
+            (config_name, self._run_id),
         ).fetchall()
 
+    def realized_pnl(self, config_name: str) -> float:
+        """Net realized PnL from this config's CLOSED trades (its current book gain)."""
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(net_pnl_usd), 0.0) AS s FROM trades "
+            "WHERE config_name=? AND status='closed' AND run_id=?",
+            (config_name, self._run_id),
+        ).fetchone()
+        return float(row["s"] or 0.0)
+
+    def committed_capital(self, config_name: str) -> float:
+        """Cash currently tied up in this config's OPEN positions (sum of entry notionals).
+        Free cash = ceiling + realized_pnl - committed_capital — what a new trade can spend."""
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(size_usd), 0.0) AS s FROM trades "
+            "WHERE config_name=? AND status='open' AND run_id=?",
+            (config_name, self._run_id),
+        ).fetchone()
+        return float(row["s"] or 0.0)
+
+    def peak_realized_pnl(self, config_name: str) -> float:
+        """Highest cumulative realized PnL this config has EVER reached (oldest->newest).
+
+        This is the high-water mark of its realized book gain. The goal-latch is built
+        on the PEAK (not the current total) so a strategy that banks its target and then
+        closes a later straggler at a loss stays retired instead of flapping back on.
+        Returns >= 0 (0 when it has never been net-positive).
+
+        The high-water advances once per ``exit_ts`` GROUP, not per row: every position
+        closed in the same mark cycle carries an identical ``exit_ts`` (the cycle clock),
+        and their intra-group order is arbitrary. Summing a same-cycle winner before a
+        same-cycle loser would otherwise register a transient prefix peak the book never
+        actually held at any observable cycle boundary — a phantom high that could retire
+        a strategy that never truly reached its goal. Comparing only at group boundaries
+        makes the peak the real end-of-cycle book value."""
+        cum = 0.0
+        peak = 0.0
+        last_ts: Any = None
+        for r in self.conn.execute(
+            "SELECT exit_ts, net_pnl_usd FROM trades WHERE config_name=? AND status='closed' "
+            "AND run_id=? ORDER BY exit_ts",
+            (config_name, self._run_id),
+        ):
+            ts = r["exit_ts"]
+            if last_ts is not None and ts != last_ts and cum > peak:
+                peak = cum          # previous exit_ts group fully summed -> a real boundary
+            cum += float(r["net_pnl_usd"] or 0.0)
+            last_ts = ts
+        return cum if cum > peak else peak   # final group boundary
+
+    def at_goal(self, config_name: str, ceiling_usd: float, target_usd: float) -> bool:
+        """Single source of truth for the goal-latch: has this config's book EVER reached
+        target. Built on the realized high-water so it never flaps back off. Used by both
+        the momentum CompetitionRunner and the live convergence runner (and the web)."""
+        return (ceiling_usd + self.peak_realized_pnl(config_name)) >= target_usd
+
+    def is_busted(self, config_name: str, ceiling_usd: float, floor_usd: float) -> bool:
+        """Out of money: this config's CURRENT realized book (ceiling + net realized PnL)
+        is at/below the floor. Unlike the goal latch this uses the CURRENT total, not the
+        high-water — so a broke strategy that closes an open position back above the floor
+        can resume (its recovering position was opened when it still had money). Only
+        realized closes move it, so it never flaps on intra-position marks."""
+        return (ceiling_usd + self.realized_pnl(config_name)) <= floor_usd
+
     def all_config_names(self) -> list[str]:
-        rows = self.conn.execute("SELECT DISTINCT config_name FROM trades").fetchall()
+        rows = self.conn.execute(
+            "SELECT DISTINCT config_name FROM trades WHERE run_id=?", (self._run_id,)).fetchall()
         return [r["config_name"] for r in rows]
+
+    def closed_trades_all(self) -> list[sqlite3.Row]:
+        """All closed trades in the active run, oldest-first — for the equity curve."""
+        return self.conn.execute(
+            "SELECT config_name, exit_ts, net_pnl_usd FROM trades "
+            "WHERE status='closed' AND run_id=? ORDER BY exit_ts",
+            (self._run_id,),
+        ).fetchall()
+
+    def open_positions_all(self) -> list[sqlite3.Row]:
+        """Every OPEN position in the active run, joined with token identity (symbol/name),
+        newest first — the live trade tape's open side."""
+        return self.conn.execute(
+            """SELECT t.id, t.config_name, t.address, t.entry_price, t.size_usd, t.stop_price,
+                      t.entry_ts, t.liquidity_usd, k.symbol, k.name
+               FROM trades t LEFT JOIN tokens k ON k.address = t.address
+               WHERE t.status='open' AND t.run_id=? ORDER BY t.entry_ts DESC""",
+            (self._run_id,),
+        ).fetchall()
+
+    def recent_closed_all(self, limit: int = 150) -> list[sqlite3.Row]:
+        """Recent CLOSED trades in the active run, joined with token identity, newest
+        first — the live trade tape's settled side."""
+        return self.conn.execute(
+            """SELECT t.id, t.config_name, t.address, t.entry_price, t.fill_price, t.exit_price,
+                      t.size_usd, t.exit_reason, t.net_pnl_usd, t.gross_pnl_usd, t.fees_usd,
+                      t.entry_ts, t.exit_ts, t.hold_seconds, k.symbol, k.name
+               FROM trades t LEFT JOIN tokens k ON k.address = t.address
+               WHERE t.status='closed' AND t.run_id=? ORDER BY t.exit_ts DESC LIMIT ?""",
+            (self._run_id, int(limit)),
+        ).fetchall()
+
+    def reset(self) -> dict[str, Any]:
+        """Clear the current run for a fresh $100 start. This now ARCHIVES the run (its
+        trades are kept, tagged with its run_id) rather than deleting anything — see
+        ``archive_and_new_run``. Kept as the name the dashboard's reset button calls."""
+        return self.archive_and_new_run()
+
+    # --- open positions (live paper) -----------------------------------------
+
+    def open_position(self, *, config_name: str, address: str, signal_ts: float,
+                      entry_price: float | None, size_usd: float, liquidity_usd: float,
+                      stop_price: float | None, mode: str = "paper", now: float | None = None) -> int:
+        ts = time.time() if now is None else now
+        cur = self.conn.execute(
+            """INSERT INTO trades
+               (run_id, config_name, address, mode, status, signal_ts, entry_ts, entry_price,
+                size_usd, stop_price, liquidity_usd)
+               VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)""",
+            (self._run_id, config_name, address, mode, signal_ts, ts, entry_price, size_usd,
+             stop_price, liquidity_usd),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def has_open_position(self, config_name: str, address: str) -> bool:
+        row = self.conn.execute(
+            "SELECT 1 FROM trades WHERE config_name=? AND address=? AND status='open' "
+            "AND run_id=? LIMIT 1",
+            (config_name, address, self._run_id),
+        ).fetchone()
+        return row is not None
+
+    def has_recent_trade(self, config_name: str, address: str, since_ts: float) -> bool:
+        """Any trade for this (strategy, token) that opened or closed at/after ``since_ts``.
+
+        Used as a re-entry cooldown so the competition never immediately re-buys a
+        coin it just exited (revenge-buying a dump / churning fees on one token)."""
+        row = self.conn.execute(
+            """SELECT 1 FROM trades WHERE config_name=? AND address=? AND run_id=?
+               AND (entry_ts >= ? OR (exit_ts IS NOT NULL AND exit_ts >= ?)) LIMIT 1""",
+            (config_name, address, self._run_id, since_ts, since_ts),
+        ).fetchone()
+        return row is not None
+
+    def has_position_for_signal(self, config_name: str, address: str, signal_ts: float) -> bool:
+        """Any trade (open/closed/abandoned) for this exact convergence event.
+
+        Keyed on the signal timestamp so a replayed batch (e.g. after a mid-cycle
+        error left the cursor un-advanced) never double-opens an event we already
+        handled — even one that has since closed or been abandoned.
+        """
+        row = self.conn.execute(
+            "SELECT 1 FROM trades WHERE config_name=? AND address=? AND signal_ts=? "
+            "AND run_id=? LIMIT 1",
+            (config_name, address, signal_ts, self._run_id),
+        ).fetchone()
+        return row is not None
+
+    def open_positions(self, config_name: str) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM trades WHERE config_name=? AND status='open' AND run_id=? "
+            "ORDER BY entry_ts",
+            (config_name, self._run_id),
+        ).fetchall()
+
+    def count_open_positions(self, config_name: str) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM trades WHERE config_name=? AND status='open' AND run_id=?",
+            (config_name, self._run_id),
+        ).fetchone()
+        return int(row["n"])
+
+    def close_position(self, trade_id: int, result: Any) -> None:
+        """Settle an open position from a TradeResult-like object.
+
+        ``entry_price`` is rewritten to the simulated ``entry_mid`` so a live row means
+        the same as a batch row (``insert_trade`` stores ``entry_mid`` there): both have
+        ``fill_price == entry_price`` adjusted only by slippage. The open-time price
+        snapshot was only ever a placeholder for the still-unsettled position.
+        """
+        exit_price = result.exits[-1].price if getattr(result, "exits", None) else None
+        self.conn.execute(
+            """UPDATE trades SET status='closed', entry_price=?, fill_price=?, exit_ts=?,
+               exit_price=?, exit_reason=?, gross_pnl_usd=?, fees_usd=?, net_pnl_usd=?,
+               hold_seconds=? WHERE id=?""",
+            (result.entry_mid, result.entry_fill_price, result.exit_ts, exit_price,
+             result.exit_reason, result.gross_pnl_usd, result.fees_usd, result.net_pnl_usd,
+             result.hold_seconds, trade_id),
+        )
+        self.conn.commit()
+
+    def abandon_position(self, trade_id: int) -> None:
+        """Retire a position that never got forward price data.
+
+        Status is ``'abandoned'`` — deliberately NOT ``'closed'`` — so it frees its
+        concurrency slot but is excluded from ``closed_trades`` and therefore never
+        pollutes the expectancy/trust-gate population as a phantom $0 break-even trade.
+        """
+        self.conn.execute(
+            """UPDATE trades SET status='abandoned', exit_reason='no_data',
+               gross_pnl_usd=0, fees_usd=0, net_pnl_usd=0, hold_seconds=0 WHERE id=?""",
+            (trade_id,),
+        )
+        self.conn.commit()
+
+    # --- meta kv (cursors etc.) ----------------------------------------------
+
+    def get_meta(self, key: str) -> str | None:
+        row = self.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        self.conn.execute(
+            "INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, str(value)),
+        )
+        self.conn.commit()
 
     # --- expectancy -----------------------------------------------------------
 
