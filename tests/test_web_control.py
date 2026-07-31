@@ -73,6 +73,35 @@ def test_equity_curve_starts_clean():
     assert eq["current"] == eq["start"] and eq["trades"] == 0
 
 
+def test_supervisor_close_all_stops_bots_and_reports_count():
+    """close_all() cancels the run loop and returns how many positions were flattened."""
+    cfg = get_config()
+
+    class _R:
+        def __init__(self):
+            self.strategies = []
+            self.discovery = None
+
+        async def run(self, **kw):
+            cont = kw.get("should_continue", lambda: False)
+            while cont():
+                await asyncio.sleep(0.005)
+
+        async def close_all(self, reason="manual"):
+            return 3
+
+    sup = BotSupervisor(cfg, store_path=":memory:", runner_factory=lambda s: _R())
+
+    async def go():
+        await sup.start()
+        assert sup.status()["running"] is True
+        return await sup.close_all()
+
+    res = asyncio.run(go())
+    assert res["closed"] == 3
+    assert res["running"] is False        # bots halted after flattening
+
+
 def test_reset_archives_the_run_and_starts_fresh():
     from aitrader.strategy.config import load_strategies
     cfg = get_config()

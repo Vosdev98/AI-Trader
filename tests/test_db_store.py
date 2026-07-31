@@ -138,6 +138,46 @@ def test_archive_and_new_run_preserves_trades_and_scopes_live_views():
     assert s.run_strategy_breakdown(2)[0]["config_name"] == "cfgB"
 
 
+class _Cand:
+    """Duck-typed candidate for the scan-corpus logger."""
+    def __init__(self, address, symbol=None, name=None, price_usd=0.0, liquidity_usd=0.0, **features):
+        self.address = address
+        self.symbol = symbol
+        self.name = name
+        self.price_usd = price_usd
+        self.liquidity_usd = liquidity_usd
+        self.features = features
+
+
+def test_scan_corpus_logs_observations_and_survives_archive():
+    import json as _json
+    s = make_store()
+    cands = [
+        _Cand("AAApump", symbol="A", price_usd=0.01, market_cap_usd=120000, bundler_pct=0.05,
+              age_hours=3.2, dex_paid=True, migrated=True, is_honeypot=False, _source="trending:swaps"),
+        _Cand("BBBpump", symbol="B", price_usd=0.02, market_cap_usd=60000, bundler_pct=0.30,
+              is_honeypot=False, stage="completed", _source="trenches:completed"),
+    ]
+    assert s.log_observations(cands, now=1000.0) == 2
+    st = s.observation_stats()
+    assert st["count"] == 2 and st["coins"] == 2 and st["first_ts"] == 1000.0
+
+    r = dict(s.observations_for("AAApump")[0])
+    assert r["symbol"] == "A" and r["market_cap_usd"] == 120000 and r["bundler_pct"] == 0.05
+    assert r["dex_paid"] == 1 and r["migrated"] == 1 and r["is_honeypot"] == 0
+    assert r["source"] == "trending:swaps" and r["run_id"] == 1
+    raw = _json.loads(r["raw"])
+    assert raw["market_cap_usd"] == 120000 and "_source" not in raw   # internal keys stripped
+
+    # a later scan of the same coin extends its time-series
+    s.log_observations([cands[0]], now=1045.0)
+    assert len(s.observations_for("AAApump")) == 2
+
+    # the corpus is PERMANENT — archiving a run never deletes scans
+    s.archive_and_new_run()
+    assert s.observation_stats()["count"] == 3
+
+
 def test_log_api_call_and_counts():
     s = make_store()
     s.log_api_call(ApiCallRecord("token_overview", {"address": "A"}, 200, 1.0, "network", True, ts=100.0))

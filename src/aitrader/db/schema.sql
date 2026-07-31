@@ -104,6 +104,42 @@ CREATE INDEX IF NOT EXISTS idx_trades_config ON trades(config_name, status);
 -- NOTE: the idx_trades_run(run_id, status) index is created in Store._apply_schema AFTER the
 -- run_id column migration — an old DB won't have run_id yet when this script first runs.
 
+-- SCAN LOG: every candidate seen in every discovery cycle, with its stats at that instant.
+-- This is the permanent research corpus — the raw material for mining feature -> outcome
+-- edges and refining strategies over time. NOT tied to a run's lifecycle: never cleared on
+-- New Run (each row keeps the run_id that was active only as context). One row per (coin, cycle).
+CREATE TABLE IF NOT EXISTS scans (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts                REAL NOT NULL,        -- when this scan was taken (unix seconds)
+    run_id            INTEGER,              -- run active at scan time (context only)
+    address           TEXT NOT NULL,
+    symbol            TEXT,
+    name              TEXT,
+    source            TEXT,                 -- discovery lane (e.g. trending:swaps, trenches:completed)
+    stage             TEXT,                 -- on-curve stage if any
+    price_usd         REAL,
+    market_cap_usd    REAL,
+    liquidity_usd     REAL,
+    top_10_holder_pct REAL,
+    bundler_pct       REAL,
+    sniper_pct        REAL,
+    bot_degen_pct     REAL,
+    dev_hold_pct      REAL,
+    dex_paid          INTEGER,              -- 0/1/NULL
+    migrated          INTEGER,
+    age_hours         REAL,
+    kol_count         REAL,
+    smart_wallets     REAL,
+    price_change_5m   REAL,
+    buy_share         REAL,
+    swaps             REAL,
+    progress          REAL,
+    is_honeypot       INTEGER,
+    raw               TEXT                  -- full features dict as JSON (future-proof)
+);
+CREATE INDEX IF NOT EXISTS idx_scans_addr_ts ON scans(address, ts);
+CREATE INDEX IF NOT EXISTS idx_scans_ts ON scans(ts);
+
 -- Per-config expectancy (recomputed by the expectancy tracker).
 CREATE TABLE IF NOT EXISTS expectancy (
     config_name        TEXT PRIMARY KEY,

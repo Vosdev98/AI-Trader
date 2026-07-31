@@ -349,6 +349,61 @@ class Store:
             (self._run_id, int(limit)),
         ).fetchall()
 
+    # --- scan corpus (every discovery observation; permanent, never cleared) --
+    _SCAN_COLS = ("ts", "run_id", "address", "symbol", "name", "source", "stage", "price_usd",
+                  "market_cap_usd", "liquidity_usd", "top_10_holder_pct", "bundler_pct",
+                  "sniper_pct", "bot_degen_pct", "dev_hold_pct", "dex_paid", "migrated",
+                  "age_hours", "kol_count", "smart_wallets", "price_change_5m", "buy_share",
+                  "swaps", "progress", "is_honeypot", "raw")
+
+    def log_observations(self, candidates: list[Any], now: float | None = None,
+                         run_id: int | None = None) -> int:
+        """Persist one row per candidate for this discovery cycle — the raw material for
+        mining feature -> outcome edges later. Candidates are duck-typed (address, symbol,
+        name, price_usd, liquidity_usd, features dict). Best-effort + bulk; returns row count."""
+        ts = time.time() if now is None else now
+        rid = self._run_id if run_id is None else run_id
+        rows = []
+        for c in candidates:
+            f = getattr(c, "features", None) or {}
+            addr = getattr(c, "address", None)
+            if not addr:
+                continue
+            rows.append((
+                ts, rid, addr, getattr(c, "symbol", None), getattr(c, "name", None),
+                f.get("_source"), f.get("stage"),
+                getattr(c, "price_usd", None) or f.get("price_usd"),
+                f.get("market_cap_usd"), f.get("liquidity_usd") or getattr(c, "liquidity_usd", None),
+                f.get("top_10_holder_pct"), f.get("bundler_pct"), f.get("sniper_pct"),
+                f.get("bot_degen_pct"), f.get("dev_hold_pct"), _b(f.get("dex_paid")),
+                _b(f.get("migrated")), f.get("age_hours"), f.get("kol_count"),
+                f.get("smart_wallets"), f.get("price_change_5m"), f.get("buy_share"),
+                f.get("swaps"), f.get("progress"), _b(f.get("is_honeypot")),
+                json.dumps({k: v for k, v in f.items() if not k.startswith("_")},
+                           default=str, sort_keys=True),
+            ))
+        if not rows:
+            return 0
+        placeholders = ",".join("?" * len(self._SCAN_COLS))
+        self.conn.executemany(
+            f"INSERT INTO scans ({','.join(self._SCAN_COLS)}) VALUES ({placeholders})", rows)
+        self.conn.commit()
+        return len(rows)
+
+    def observation_stats(self) -> dict[str, Any]:
+        """Size of the scan corpus — count, distinct coins, and time span."""
+        r = self.conn.execute(
+            "SELECT COUNT(*) AS n, COUNT(DISTINCT address) AS coins, "
+            "MIN(ts) AS first_ts, MAX(ts) AS last_ts FROM scans").fetchone()
+        return {"count": int(r["n"] or 0), "coins": int(r["coins"] or 0),
+                "first_ts": r["first_ts"], "last_ts": r["last_ts"]}
+
+    def observations_for(self, address: str, limit: int = 500) -> list[sqlite3.Row]:
+        """Time-series of scans for one coin, oldest-first — the raw trajectory of its stats."""
+        return self.conn.execute(
+            "SELECT * FROM scans WHERE address=? ORDER BY ts LIMIT ?", (address, int(limit))
+        ).fetchall()
+
     def reset(self) -> dict[str, Any]:
         """Clear the current run for a fresh $100 start. This now ARCHIVES the run (its
         trades are kept, tagged with its run_id) rather than deleting anything — see

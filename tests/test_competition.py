@@ -433,6 +433,127 @@ def test_gmgn_cache_price_expires_after_ttl():
     assert runner._gmgn_cached_price("X", 1200.0) is None     # 200s old -> expired
 
 
+def test_close_all_flattens_and_preserves_partial_fills():
+    """close_all() force-exits every open position at the current price with reason 'manual',
+    and a position that already banked a partial take-profit keeps that gain."""
+    cfg = AppConfig.load()
+    cfg.capital.ceiling_usd = 100.0
+    store = Store.memory()
+    cost = CostModel.from_config(cfg.costs, 150.0)
+    strat = _strategy()  # ladder rung +50% sell 50%, stop 25%, trail 20%
+    good = Candidate(address="GOOD", price_usd=1.0, symbol="G", liquidity_usd=1e9,
+                     features={"market_cap_usd": 100_000, "bundler_pct": 0.0, "is_honeypot": False})
+    price = BatchPrice({"GOOD": 1.6})   # +60% -> fires the +50% rung on the mark
+    runner = CompetitionRunner(store, cfg, [strat], cost, FakeDiscovery([good]), price,
+                               clock=lambda: 1000.0)
+
+    async def go():
+        await runner.cycle()                          # open GOOD at $1.00
+        s = CycleSummary()
+        await runner.mark_and_exit(s, 1001.0)         # +60% -> sell half at the +50% rung
+        assert store.count_open_positions(strat.name) == 1
+        pos = next(iter(runner._positions.values()))
+        assert 0 < pos.remaining < 1.0                # partially filled, still open
+        return await runner.close_all()               # flatten the rest now
+
+    n = asyncio.run(go())
+    assert n == 1
+    assert store.count_open_positions(strat.name) == 0
+    closed = store.closed_trades(strat.name)
+    assert len(closed) == 1
+    assert closed[0]["exit_reason"] == "manual"
+    assert closed[0]["net_pnl_usd"] > 0               # +50% on half + ~+60% on the rest = a winner
+
+
+def test_open_entries_logs_every_candidate_to_the_scan_corpus():
+    """Each discovery cycle logs all candidates (traded or not) to the scans corpus."""
+    cfg = AppConfig.load()
+    cfg.capital.ceiling_usd = 100.0
+    store = Store.memory()
+    cost = CostModel.from_config(cfg.costs, 150.0)
+    seen = Candidate(address="GOODpump", price_usd=1.0, symbol="G", liquidity_usd=1e9,
+                     features={"market_cap_usd": 100_000, "bundler_pct": 0.0,
+                               "is_honeypot": False, "_source": "trending:swaps"})
+    # A candidate that fails filters is still logged (data is captured regardless of trading).
+    skipped = Candidate(address="BADpump", price_usd=1.0, symbol="B", liquidity_usd=1e9,
+                        features={"market_cap_usd": 100_000, "bundler_pct": 0.90,
+                                  "is_honeypot": False, "_source": "trending:swaps"})
+    runner = CompetitionRunner(store, cfg, [_strategy()], cost, FakeDiscovery([seen, skipped]),
+                               ScriptedPrice({}), clock=lambda: 1.0)
+    asyncio.run(runner.open_entries(CycleSummary(), 1.0))
+
+    assert store.observation_stats()["count"] == 2       # BOTH candidates logged
+    assert dict(store.observations_for("GOODpump")[0])["source"] == "trending:swaps"
+
+
+def _no_tp_strategy():
+    """A pure-trailing strategy with NO take-profit ladder (like the g_*_trail grid cells)."""
+    return StrategyConfig(
+        name="trailer", filters=Filters(not_honeypot=True), entry=Entry(trigger="momentum"),
+        exit=Exit(stop_loss_pct=0.5, trailing_stop_pct=0.5, take_profit_ladder=[]),
+        position=Position(size_pct=0.2),
+    )
+
+
+def _runner_strategy():
+    return StrategyConfig(
+        name="runner", filters=Filters(not_honeypot=True), entry=Entry(trigger="momentum"),
+        exit=Exit(stop_loss_pct=0.5, trailing_stop_pct=0.5, take_profit_ladder=[
+            TakeProfitRung(gain_pct=1.0, sell_pct=0.5), TakeProfitRung(gain_pct=3.0, sell_pct=0.5)]),
+        position=Position(size_pct=0.2),
+    )
+
+
+def _open_then_mark(cfg, strat, prices):
+    store = Store.memory()
+    cost = CostModel.from_config(cfg.costs, 150.0)
+    good = Candidate(address="RUNpump", price_usd=1.0, symbol="R", liquidity_usd=1e9,
+                     features={"market_cap_usd": 100_000, "bundler_pct": 0.0, "is_honeypot": False})
+    runner = CompetitionRunner(store, cfg, [strat], cost, FakeDiscovery([good]),
+                               ScriptedPrice({"RUNpump": prices}), clock=lambda: 1000.0)
+
+    async def go():
+        await runner.cycle()                       # open at $1.00
+        for i in range(len(prices)):
+            await runner.mark_and_exit(CycleSummary(), 1001.0 + i)
+    asyncio.run(go())
+    return runner, store
+
+
+def test_secure_profit_floor_banks_half_at_100pct_for_no_tp_strategy():
+    """A no-take-profit (trail) strategy up +100% banks half via the global profit floor,
+    instead of riding the whole position and round-tripping."""
+    cfg = AppConfig.load()
+    cfg.capital.ceiling_usd = 100.0
+    assert cfg.risk.secure_profit_gain_pct == 1.0            # enabled by default
+    runner, store = _open_then_mark(cfg, _no_tp_strategy(), [2.0, 2.5])   # +100% then +150%
+    pos = next(iter(runner._positions.values()))
+    assert abs(pos.remaining - 0.5) < 1e-9                   # half banked, half still riding
+    assert pos.realized_usd > 0                              # the half is locked in
+    assert store.count_open_positions("trailer") == 1        # still open (didn't fully exit)
+
+
+def test_secure_profit_floor_does_not_double_sell_runner():
+    """runner already sells 50% at +100% and holds 50% for +300% — the floor must NOT sell
+    that held half again (no double-sell)."""
+    cfg = AppConfig.load()
+    cfg.capital.ceiling_usd = 100.0
+    runner, _ = _open_then_mark(cfg, _runner_strategy(), [2.0])           # +100%
+    pos = next(iter(runner._positions.values()))
+    assert pos.rungs_filled[0] is True                       # rung1 fired
+    assert abs(pos.remaining - 0.5) < 1e-9                   # exactly half kept for +300%, not 0
+
+
+def test_secure_profit_floor_disabled_when_gain_pct_zero():
+    """Setting risk.secure_profit_gain_pct = 0 restores pure exit-style behavior."""
+    cfg = AppConfig.load()
+    cfg.capital.ceiling_usd = 100.0
+    cfg.risk.secure_profit_gain_pct = 0.0
+    runner, _ = _open_then_mark(cfg, _no_tp_strategy(), [2.0])            # +100%, floor OFF
+    pos = next(iter(runner._positions.values()))
+    assert abs(pos.remaining - 1.0) < 1e-9                   # nothing sold — rides fully
+
+
 def test_hard_stop_closes_loser():
     cfg = get_config()
     cfg.capital.ceiling_usd = 100.0

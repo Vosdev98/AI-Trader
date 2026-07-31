@@ -53,6 +53,10 @@ risk:
   mandatory_stop_loss: true
   daily_loss_kill_pct: 0.20        # halt all trading at -20% capital for the day
   live_drift_disable_pct: 0.25     # auto-disable LIVE if live diverges >25% from paper
+  # Global profit floor (every strategy): once up +100%, ensure at least half the original is
+  # banked. Locks in a win on big runners even for no-take-profit (trail) configs. 0 = disable.
+  secure_profit_gain_pct: 1.0      # +100%
+  secure_profit_bank_pct: 0.5      # ensure this fraction of the original is realized by then
 
 # Expectancy gate: a config is only "trusted" past this sample size with positive
 # expectancy net of all modeled costs.
@@ -82,6 +86,7 @@ polling:
 # (each a different ranking of the SAME universe -> a wider union), all pump.fun only.
 discovery:
   pumpfun_only: true                 # ONLY pump.fun tokens (mint suffix 'pump' + launchpad check); excludes bonk
+  log_scans: true                    # log EVERY discovered candidate + its stats to the `scans` corpus (strategy mining; never deleted)
   trending_interval: "5m"
   trending_limit: 100
   # Each order-by = 1 GMGN call. 5 here => ~5 sequential calls/discover-cycle (every 45s),

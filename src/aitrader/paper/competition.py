@@ -211,6 +211,13 @@ class CompetitionRunner:
     async def open_entries(self, summary: CycleSummary, now: float) -> None:
         cands = await self.discovery.candidates()
         summary.candidates = len(cands)
+        # Log EVERY candidate + its stats to the permanent scan corpus (for strategy mining).
+        # Best-effort: a logging hiccup must never stop the loop from trading.
+        if getattr(self.config.discovery, "log_scans", False) and cands:
+            try:
+                self.store.log_observations(cands, now=now)
+            except Exception as exc:  # noqa: BLE001
+                summary.errors.append(f"scanlog: {exc}")
         for strat in self.strategies:
             # Turn a strategy OFF once it hits its goal — no new entries.
             if self._at_goal(strat):
@@ -323,6 +330,20 @@ class CompetitionRunner:
             if price >= pos.entry_mid * (1 + rung.gain_pct):
                 self._bank(pos, rung.sell_pct, pos.entry_mid * (1 + rung.gain_pct), "tp")
                 pos.rungs_filled[idx] = True
+            if pos.remaining <= 1e-9:
+                return
+        # 3b. Global profit floor: by +secure_profit_gain_pct, ensure at least
+        # secure_profit_bank_pct of the original is realized — sell DOWN to the keep level.
+        # Applies to EVERY strategy on top of its own ladder, so even no-take-profit (trail)
+        # configs lock in a win on a big runner instead of round-tripping. No double-sell: a
+        # position already holding <= the keep level (e.g. runner, which keeps 50% for +300%)
+        # is untouched. Set risk.secure_profit_gain_pct = 0 to disable.
+        r = self.config.risk
+        gp = getattr(r, "secure_profit_gain_pct", 0.0) or 0.0
+        if gp > 0 and price >= pos.entry_mid * (1 + gp):
+            keep = max(0.0, 1.0 - (getattr(r, "secure_profit_bank_pct", 0.0) or 0.0))
+            if pos.remaining - keep > 1e-9:
+                self._bank(pos, pos.remaining - keep, price, "secure")
             if pos.remaining <= 1e-9:
                 return
         # 4. Time cap.

@@ -113,6 +113,9 @@
           <li><b>Free/local stack.</b> GMGN CLI (discovery + price fallback), DexScreener (fast price marks),
             SQLite ledger, FastAPI dashboard. No paid APIs, no cloud.</li>
           <li><b>pump.fun only.</b> Discovery is filtered to pump.fun launches (mint suffix <code>pump</code>).</li>
+          <li><b>Scan corpus.</b> Every discovery cycle logs ALL candidates (traded or not) + their
+            stats to a permanent <code>scans</code> table — the growing dataset strategy edges are mined
+            from. Never cleared on New Run.</li>
         </ul>
         <div class="callout"><div class="t">The core lesson driving the design</div>
           From 3,136 Rug Radar outcome scans: <b>~71% of peak-winners round-trip below entry</b> — so
@@ -208,8 +211,12 @@
         </table></div>
         <div class="callout warn"><div class="t">Reading the tape</div>
           Judge exits on <b>realized</b> (closed trades / leaderboard), not the live unrealized. A pure-<b>trail</b>
-          position showing +188% isn't a stuck exit — it's riding until a 20% retrace. It will give back at least
-          the trail off its peak.</div>
+          position showing +188% isn't a stuck exit — it's riding until a 20% retrace.</div>
+        <p><b>Global profit floor.</b> On top of every strategy's own exits, once a position is up +100% the engine
+        ensures at least half the original is banked (sells <i>down</i> to 50% held) — so even the no-take-profit
+        <code>trail</code>/<code>pure_momentum</code> configs lock in a win on a big runner instead of round-tripping.
+        It never double-sells a strategy that already banked ≥50% (e.g. <code>runner</code>, which keeps exactly 50%
+        for +300%). Tunable via <code>risk.secure_profit_gain_pct</code> / <code>_bank_pct</code> (0 disables).</p>
       </section>
 
       <section id="strategies">
@@ -261,6 +268,7 @@
             <tr><td><code>costs.priority_fee_sol</code> / <code>jito_tip_sol</code></td><td>0.0001 / 0.0001</td><td>DJ's real per-tx fees</td></tr>
             <tr><td><code>costs.slippage_k</code> / <code>slippage_cap_pct</code></td><td>0.5 / 0.30</td><td>Slippage scales with size/liquidity, capped</td></tr>
             <tr><td><code>risk.max_position_pct</code></td><td>0.10</td><td>Risk cap per position (fraction of equity)</td></tr>
+            <tr><td><code>risk.secure_profit_gain_pct</code> / <code>_bank_pct</code></td><td>1.0 / 0.5</td><td>Global profit floor: by +100%, ensure ≥50% of the original is banked (every strategy). 0 disables.</td></tr>
             <tr><td><code>gate.min_sample</code> / <code>min_expectancy_usd</code></td><td>50 / 0</td><td>A config is "trusted" past this sample with +EV net of costs</td></tr>
           </tbody>
         </table></div>
@@ -272,11 +280,15 @@
         <h2>Dashboard &amp; tape</h2>
         <ul>
           <li><b>Control plane.</b> The server starts <i>without</i> bots. Buttons: <b>Start Bots</b>,
-            <b>Stop Bots</b>, <b>Live Trades</b>, <b>Docs</b>, <b>Runs</b>, <b>New Run</b>, <b>Stop Server</b>.</li>
+            <b>Stop Bots</b>, <b>Close All</b>, <b>Live Trades</b>, <b>Docs</b>, <b>Runs</b>, <b>New Run</b>,
+            <b>Stop Server</b>.</li>
+          <li><b>Close All</b> flattens every open position at its current price (partial fills preserved)
+            and halts the bots — a one-click "get me out." The exits are kept in the run's history.</li>
           <li><b>Runs are archived, never deleted.</b> <b>New Run</b> archives the current run (all its
             trades kept, tagged with a <code>run_id</code>) and starts a fresh $100 run. The <b>Runs</b>
-            pop-out (<code>/runs</code>) lists every run with its trades, net PnL, duration, and a
-            per-strategy breakdown — so you can always look back.</li>
+            pop-out (<code>/runs</code>) lists every run with rich stats — total/closed/open trades, win
+            rate, net PnL, return %, avg/best/worst trade, fees, $ volume, strategies active — plus a
+            per-strategy breakdown, so you can always look back.</li>
           <li><b>Equity hero + leaderboard.</b> Combined $100→$1000 curve; per-strategy cards show book, progress,
             trust badge, and <span class="pill">GOAL</span>/<span class="pill">BUST</span> state.</li>
           <li><b>Pop-outs.</b> Each strategy has its own window (<code>/s/&lt;name&gt;</code>); the
@@ -319,6 +331,12 @@
   <script>
     // ── LIVING LOG ── To add an entry, prepend an object to the array (newest first). ──
     const CHANGELOG = [
+      { date:"2026-07-10", tag:"feat", title:"Global profit floor — secure the double at +100%",
+        body:"Every strategy now banks at least half the original by +100% (sells DOWN to 50% held), so no-take-profit (trail) configs stop round-tripping big runners. Runs in the 6s mark engine (not a separate script — no DB races). Never double-sells strategies that already banked ≥50% (e.g. runner keeps its 50% for +300%). Tunable: risk.secure_profit_gain_pct / _bank_pct (0 disables)." },
+      { date:"2026-07-10", tag:"feat", title:"Scan corpus — every observation logged for strategy mining",
+        body:"Every discovery cycle now logs ALL candidates (traded or not) + their stats to a permanent <code>scans</code> table (source, price, mcap, liquidity, bundler/sniper/bot %, top-10, dev hold, age, KOLs, smart wallets, 5m change, buy share, swaps, honeypot, progress + raw JSON). ~125 rows/cycle. Never cleared on New Run — it's the research corpus. Forward outcomes are derivable from a coin's later scans, so this is what we mine for feature→outcome edges." },
+      { date:"2026-07-10", tag:"feat", title:"Close All button + richer run stats",
+        body:"<b>Close All</b> flattens every open position at current price (partial fills preserved) and halts the bots. The <b>Runs</b> view now tracks total/closed/open trades, win rate, net PnL, return %, avg/best/worst trade, fees, $ volume, and strategies active." },
       { date:"2026-07-10", tag:"feat", title:"Runs are stored & archived (never deleted)",
         body:"Introduced a <code>runs</code> table + a <code>run_id</code> on every trade. 'New Run' (was 'Reset to $100') now <b>archives</b> the current run — all its trades are kept, tagged with its run_id — and starts a fresh $100 run; nothing is deleted. A <b>Runs</b> pop-out (<code>/runs</code>) lists every run with net PnL, duration, and a per-strategy breakdown. Live views are scoped to the active run. Verified the live DB (2,115 trades) migrates into Run #1 with zero loss." },
       { date:"2026-07-10", tag:"fix", title:"Fixed the fake +735,454% mark (price integrity)",

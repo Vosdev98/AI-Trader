@@ -178,6 +178,8 @@
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg> Start Bots</button>
         <button id="btn-stop" onclick="stopBots()">
           <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg> Stop Bots</button>
+        <button class="danger" onclick="closeAll()" title="Sell every open position now at current price, then stop the bots">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg> Close All</button>
         <button onclick="openTape()" title="All open + recent closed trades across every strategy, live">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l3-3 3 3 5-6"/></svg> Live Trades</button>
         <button onclick="window.open('/docs','aitrader_docs')" title="Project docs — how it works, config, changelog, troubleshooting">
@@ -254,7 +256,9 @@
       $("c-gate").innerHTML = `gate <b>N&ge;${st.gate.min_sample}</b> · E&gt;<b>$${st.gate.min_expectancy_usd}</b>`;
       $("c-risk").innerHTML = `risk <b>${Math.round(st.risk.max_position_pct*100)}%</b>/pos · <b>${st.risk.max_concurrent_positions}</b> max · kill <b>${Math.round(st.risk.daily_loss_kill_pct*100)}%</b>`;
       const a = st.api_calls||{};
-      $("c-api").innerHTML = `api <b>${a["gmgn-cli"]||a.network||0}</b> gmgn · <b>${a.dexscreener||0}</b> dex`;
+      const sc = st.scans||{};
+      const scN = (sc.count||0) >= 1000 ? (sc.count/1000).toFixed(1)+"k" : (sc.count||0);
+      $("c-api").innerHTML = `api <b>${a["gmgn-cli"]||a.network||0}</b> gmgn · <b>${a.dexscreener||0}</b> dex · <b>${scN}</b> scans (${sc.coins||0} coins)`;
 
       const b = st.bots||{};
       $("botdot").className = "dot" + (b.running ? " on" : "");
@@ -332,6 +336,12 @@
     }
 
     function openTape(){ window.open("/tape","aitrader_tape","width=1040,height=880"); }
+    async function closeAll(){
+      if(!confirm("Close ALL open positions now at current price and stop the bots? (Trades are kept in this run's history.)")) return;
+      const r = await post("/api/positions/close_all");
+      alert("Closed " + (r.closed ?? 0) + " open positions. Bots stopped.");
+      load();
+    }
     async function startBots(){ await post("/api/bots/start"); load(); }
     async function stopBots(){ await post("/api/bots/stop"); load(); }
     async function resetBook(){

@@ -64,6 +64,12 @@ class RiskConfig(BaseModel):
     mandatory_stop_loss: bool = True
     daily_loss_kill_pct: float = 0.20
     live_drift_disable_pct: float = 0.25
+    # GLOBAL profit floor applied to EVERY strategy on top of its own exits: once a position is
+    # up secure_profit_gain_pct (1.0 = +100%), make sure at least secure_profit_bank_pct of the
+    # original is banked (sell DOWN to that). Locks in a win on a big runner even for
+    # no-take-profit (trail) configs. Set gain_pct to 0 to disable (pure exit-style comparison).
+    secure_profit_gain_pct: float = 1.0
+    secure_profit_bank_pct: float = 0.5
 
 
 class GateConfig(BaseModel):
@@ -99,6 +105,7 @@ class DiscoveryConfig(BaseModel):
     the slow discover cadence, so this stays under the ~1 req/s per-IP ceiling."""
 
     pumpfun_only: bool = True                 # ONLY pump.fun tokens (mint suffix 'pump' + launchpad check)
+    log_scans: bool = True                    # log EVERY discovered candidate to the `scans` corpus (for strategy mining)
     trending_interval: str = "5m"
     trending_limit: int = 100
     # Each order-by is one GMGN call ranking the SAME universe differently -> a wider union.

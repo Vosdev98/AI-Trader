@@ -132,9 +132,15 @@ def create_app(
                      "max_concurrent_positions": cfg.risk.max_concurrent_positions,
                      "daily_loss_kill_pct": cfg.risk.daily_loss_kill_pct},
             "api_calls": s.api_call_counts(),
+            "scans": s.observation_stats(),
             "secrets": sec.redacted(),
             "bots": app.state.supervisor.status(),
         })
+
+    @app.get("/api/scans/stats")
+    def scans_stats() -> JSONResponse:
+        """Size of the scan corpus — the growing dataset every strategy edge is mined from."""
+        return JSONResponse(get_store().observation_stats())
 
     @app.get("/api/leaderboard")
     def leaderboard() -> JSONResponse:

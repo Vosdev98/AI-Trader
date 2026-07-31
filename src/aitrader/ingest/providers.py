@@ -115,6 +115,7 @@ class GmgnTrendingDiscovery:
                 "buy_share": _buy_share(r.get("buys"), r.get("sells")),
                 "swaps": _f(r.get("swaps")),
                 "is_honeypot": _truthy(r.get("is_honeypot")),
+                "_source": f"trending:{self.order_by}",
             }
             out.append(Candidate(
                 address=str(addr), price_usd=price, symbol=r.get("symbol"), name=r.get("name"),
@@ -281,6 +282,7 @@ class GmgnTrenchesDiscovery:
                         "swaps": _f(r.get("swaps_24h")),
                         "is_honeypot": _truthy(r.get("is_honeypot")),
                         "stage": cat,
+                        "_source": f"trenches:{cat}",
                     },
                 ))
         return out
